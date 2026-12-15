@@ -45,6 +45,16 @@ cargo run
 3. Use the bottom bar to pause/resume, seek, and see the current position.
 4. Click **Log out** to clear the saved session.
 
+## AppImage
+
+Build a lean AppImage (it bundles the Jellygala binary; GTK4 and GStreamer with their plugins remain host requirements):
+
+```sh
+./packaging/build-appimage.sh
+```
+
+The output is written to `dist/Jellygala-x86_64.AppImage`. The script downloads `appimagetool` automatically if it is not installed, or uses `$APPIMAGETOOL` if set.
+
 ## Tests
 
 ```sh

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Jellygala
+Comment=A basic Linux music player for Jellyfin
+Exec=jellygala
+Icon=jellygala
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=dev.grayson.Jellygala
