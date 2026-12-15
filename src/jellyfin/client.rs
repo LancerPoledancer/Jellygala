@@ -1,0 +1,206 @@
+use anyhow::{anyhow, Context, Result};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::{Method, StatusCode};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+
+use crate::config::Session;
+
+const CLIENT_NAME: &str = "Jellygala";
+const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The server rejected the access token (401/403); the UI should return to login.
+#[derive(Debug)]
+pub struct Unauthorized;
+
+impl std::fmt::Display for Unauthorized {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the server rejected the session")
+    }
+}
+
+impl std::error::Error for Unauthorized {}
+
+/// Accepts URLs with or without a scheme and drops trailing slashes.
+/// Returns an empty string when the input has no host at all.
+pub fn normalize_server_url(input: &str) -> String {
+    let trimmed = input.trim().trim_end_matches('/');
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("http:")
+        || trimmed.eq_ignore_ascii_case("https:")
+    {
+        String::new()
+    } else {
+        format!("http://{trimmed}")
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Client {
+    http: reqwest::Client,
+    base_url: String,
+    token: Option<String>,
+    user_id: Option<String>,
+}
+
+impl Client {
+    pub fn new(base_url: &str, token: Option<&str>, user_id: Option<&str>) -> Result<Self> {
+        let mut headers = HeaderMap::new();
+        let auth_value = format!(
+            "MediaBrowser Client=\"{CLIENT_NAME}\", Device=\"Linux\", DeviceId=\"jellygala-linux\", Version=\"{CLIENT_VERSION}\""
+        );
+        headers.insert(
+            HeaderName::from_static("x-emby-authorization"),
+            HeaderValue::from_str(&auth_value).context("building authorization header")?,
+        );
+        headers.insert(
+            HeaderName::from_static("x-emby-device-name"),
+            HeaderValue::from_static(CLIENT_NAME),
+        );
+        if let Some(token) = token {
+            headers.insert(
+                HeaderName::from_static("x-emby-token"),
+                HeaderValue::from_str(token).context("token contains invalid header characters")?,
+            );
+        }
+
+        let http = reqwest::Client::builder()
+            .default_headers(headers)
+            .user_agent(format!("{CLIENT_NAME}/{CLIENT_VERSION}"))
+            .build()
+            .context("building HTTP client")?;
+
+        Ok(Self {
+            http,
+            base_url: normalize_server_url(base_url),
+            token: token.map(str::to_string),
+            user_id: user_id.map(str::to_string),
+        })
+    }
+
+    pub fn from_session(session: &Session) -> Result<Self> {
+        Self::new(
+            &session.server_url,
+            Some(&session.access_token),
+            Some(&session.user_id),
+        )
+    }
+
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
+    pub fn user_id(&self) -> Result<&str> {
+        self.user_id
+            .as_deref()
+            .ok_or_else(|| anyhow!("no user id in session"))
+    }
+
+    pub fn stream_url(&self, item_id: &str) -> String {
+        format!("{}/audio/{}/stream", self.base_url, item_id)
+    }
+
+    pub async fn get_json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<T> {
+        let url = format!("{}{}", self.base_url, path);
+        let mut request = self.http.request(Method::GET, &url);
+        if !query.is_empty() {
+            request = request.query(query);
+        }
+        let response = request
+            .send()
+            .await
+            .with_context(|| format!("request to {path} failed"))?;
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(Unauthorized.into());
+        }
+        if !status.is_success() {
+            return Err(anyhow!(
+                "{path} returned HTTP {}: {}",
+                status.as_u16(),
+                error_body(response).await
+            ));
+        }
+        response
+            .json::<T>()
+            .await
+            .with_context(|| format!("decoding response from {path}"))
+    }
+
+    pub async fn post_json<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
+        let url = format!("{}{}", self.base_url, path);
+        let response = self
+            .http
+            .post(&url)
+            .json(body)
+            .send()
+            .await
+            .with_context(|| format!("request to {path} failed"))?;
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(Unauthorized.into());
+        }
+        if !status.is_success() {
+            return Err(anyhow!(
+                "{path} returned HTTP {}: {}",
+                status.as_u16(),
+                error_body(response).await
+            ));
+        }
+        response
+            .json::<T>()
+            .await
+            .with_context(|| format!("decoding response from {path}"))
+    }
+
+    /// Fetches raw bytes from a path (which may already contain a query string).
+    pub async fn get_bytes(&self, path_and_query: &str) -> Result<Vec<u8>> {
+        let url = format!("{}{}", self.base_url, path_and_query);
+        let response = self
+            .http
+            .get(&url)
+            .send()
+            .await
+            .with_context(|| format!("request to {path_and_query} failed"))?;
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(Unauthorized.into());
+        }
+        if !status.is_success() {
+            return Err(anyhow!(
+                "{path_and_query} returned HTTP {}: {}",
+                status.as_u16(),
+                error_body(response).await
+            ));
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .with_context(|| format!("reading response from {path_and_query}"))?;
+        Ok(bytes.to_vec())
+    }
+}
+
+async fn error_body(response: reqwest::Response) -> String {
+    match response.text().await {
+        Ok(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                String::from("(empty response)")
+            } else {
+                trimmed.chars().take(300).collect()
+            }
+        }
+        Err(_) => String::from("(unreadable response)"),
+    }
+}

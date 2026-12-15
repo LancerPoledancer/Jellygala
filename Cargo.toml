@@ -1,0 +1,18 @@
+[package]
+name = "jellygala"
+version = "0.1.0"
+edition = "2021"
+description = "A basic Linux music player for Jellyfin"
+license = "MIT"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.9", features = ["v4_10"] }
+glib = "0.20"
+gstreamer = "0.23"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "5"
+toml = "0.8"
+anyhow = "1"

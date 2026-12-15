@@ -1,0 +1,483 @@
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::config::{self, Session};
+use crate::jellyfin::api;
+use crate::jellyfin::auth;
+use crate::jellyfin::client::{Client, Unauthorized};
+use crate::player::Player;
+
+const TEST_TOKEN: &str = "tok";
+
+// 1x1 red PNG.
+const PNG_1X1: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+    0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+#[derive(Debug, Clone)]
+struct Request {
+    method: String,
+    target: String,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .get(&name.to_ascii_lowercase())
+            .map(String::as_str)
+    }
+
+    fn path(&self) -> &str {
+        self.target
+            .split('?')
+            .next()
+            .unwrap_or(self.target.as_str())
+    }
+
+    fn query(&self, key: &str) -> Option<String> {
+        let (_, query) = self.target.split_once('?')?;
+        for pair in query.split('&') {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            if k.eq_ignore_ascii_case(key) {
+                return Some(percent_decode(v));
+            }
+        }
+        None
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                if let Ok(byte) = u8::from_str_radix(&input[i + 1..i + 3], 16) {
+                    out.push(byte);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+struct MockServer {
+    port: u16,
+    requests: Arc<Mutex<Vec<Request>>>,
+}
+
+impl MockServer {
+    fn start(
+        handler: impl Fn(&Request) -> (u16, &'static str, Vec<u8>) + Send + Sync + 'static,
+    ) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
+        let port = listener.local_addr().unwrap().port();
+        let requests: Arc<Mutex<Vec<Request>>> = Arc::new(Mutex::new(Vec::new()));
+        let requests_thread = requests.clone();
+        let handler = Arc::new(handler);
+
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let Some(request) = read_request(&mut stream) else {
+                    continue;
+                };
+                let (status, content_type, body) = handler(&request);
+                requests_thread.lock().unwrap().push(request);
+
+                let reason = match status {
+                    200 => "OK",
+                    401 => "Unauthorized",
+                    403 => "Forbidden",
+                    404 => "Not Found",
+                    _ => "Error",
+                };
+                let head = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+                let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+        });
+
+        Self { port, requests }
+    }
+
+    fn base_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    fn requests(&self) -> Vec<Request> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn read_request(stream: &mut TcpStream) -> Option<Request> {
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        if let Some(position) = find_subslice(&buffer, b"\r\n\r\n") {
+            break position;
+        }
+        let read = stream.read(&mut chunk).ok()?;
+        if read == 0 {
+            return None;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    };
+
+    let head = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let mut request_line = lines.next()?.split_whitespace();
+    let method = request_line.next()?.to_string();
+    let target = request_line.next()?.to_string();
+
+    let mut headers = HashMap::new();
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+        }
+    }
+
+    let content_length = headers
+        .get("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut body = buffer[(header_end + 4).min(buffer.len())..].to_vec();
+    while body.len() < content_length {
+        let read = stream.read(&mut chunk).ok()?;
+        if read == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..read]);
+    }
+    body.truncate(content_length);
+
+    Some(Request {
+        method,
+        target,
+        headers,
+        body,
+    })
+}
+
+fn make_wav(seconds: f32) -> Vec<u8> {
+    let sample_rate = 44_100u32;
+    let samples = (sample_rate as f32 * seconds) as u32;
+    let data_len = samples * 2;
+    let mut buffer = Vec::with_capacity(44 + data_len as usize);
+    buffer.extend_from_slice(b"RIFF");
+    buffer.extend_from_slice(&(36 + data_len).to_le_bytes());
+    buffer.extend_from_slice(b"WAVE");
+    buffer.extend_from_slice(b"fmt ");
+    buffer.extend_from_slice(&16u32.to_le_bytes());
+    buffer.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    buffer.extend_from_slice(&1u16.to_le_bytes()); // mono
+    buffer.extend_from_slice(&sample_rate.to_le_bytes());
+    buffer.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    buffer.extend_from_slice(&2u16.to_le_bytes());
+    buffer.extend_from_slice(&16u16.to_le_bytes());
+    buffer.extend_from_slice(b"data");
+    buffer.extend_from_slice(&data_len.to_le_bytes());
+    for sample in 0..samples {
+        let t = sample as f32 / sample_rate as f32;
+        let value = ((t * 440.0 * 2.0 * std::f32::consts::PI).sin() * 8000.0) as i16;
+        buffer.extend_from_slice(&value.to_le_bytes());
+    }
+    buffer
+}
+
+fn mock_handler(request: &Request) -> (u16, &'static str, Vec<u8>) {
+    const JSON: &str = "application/json";
+    let path = request.path();
+
+    match (request.method.as_str(), path) {
+        ("POST", "/Users/AuthenticateByName") => {
+            let body = String::from_utf8_lossy(&request.body);
+            let authorized = request
+                .header("x-emby-authorization")
+                .map(|value| value.starts_with("MediaBrowser Client=\"Jellygala\""))
+                .unwrap_or(false);
+            if authorized
+                && body.contains("\"Username\":\"alice\"")
+                && body.contains("\"Pw\":\"secret\"")
+            {
+                (
+                    200,
+                    JSON,
+                    br#"{"AccessToken":"tok","ServerId":"srv-1","User":{"Id":"user-1","Name":"alice"}}"#
+                        .to_vec(),
+                )
+            } else {
+                (401, JSON, Vec::new())
+            }
+        }
+        ("GET", "/Artists") => {
+            if request.header("x-emby-token") != Some(TEST_TOKEN) {
+                return (401, JSON, Vec::new());
+            }
+            (
+                200,
+                JSON,
+                br#"{"Items":[{"Id":"artist-1","Name":"The Testers"}],"TotalRecordCount":1}"#
+                    .to_vec(),
+            )
+        }
+        ("GET", "/Items") => {
+            if request.header("x-emby-token") != Some(TEST_TOKEN) {
+                return (401, JSON, Vec::new());
+            }
+            match request.query("IncludeItemTypes").as_deref() {
+                Some("MusicAlbum") => (
+                    200,
+                    JSON,
+                    br#"{"Items":[{"Id":"album-1","Name":"Test Album","ProductionYear":2024}],"TotalRecordCount":1}"#
+                        .to_vec(),
+                ),
+                Some("Audio") => (
+                    200,
+                    JSON,
+                    br#"{"Items":[{"Id":"track-1","Name":"First Song","IndexNumber":1,"RunTimeTicks":1230000000,"Album":"Test Album"}],"TotalRecordCount":1}"#
+                        .to_vec(),
+                ),
+                _ => (200, JSON, br#"{"Items":[]}"#.to_vec()),
+            }
+        }
+        ("GET", "/Items/album-1/Images/Primary") => {
+            if request.header("x-emby-token") != Some(TEST_TOKEN) {
+                return (401, "image/png", Vec::new());
+            }
+            (200, "image/png", PNG_1X1.to_vec())
+        }
+        _ if {
+            let lower = path.to_ascii_lowercase();
+            lower.starts_with("/audio/") && lower.ends_with("/stream")
+        } =>
+        {
+            if request.header("x-emby-token") != Some(TEST_TOKEN) {
+                return (401, "audio/wav", Vec::new());
+            }
+            (200, "audio/wav", make_wav(1.5))
+        }
+        _ => (404, JSON, b"{}".to_vec()),
+    }
+}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+#[test]
+fn auth_login_success_and_failure() {
+    let server = MockServer::start(mock_handler);
+    let host = server.base_url().replace("http://", "");
+
+    let session = block_on(auth::login(&host, "alice", "secret")).expect("login should succeed");
+    assert_eq!(session.server_url, server.base_url());
+    assert_eq!(session.access_token, TEST_TOKEN);
+    assert_eq!(session.user_id, "user-1");
+    assert_eq!(session.server_id, "srv-1");
+    assert_eq!(session.username, "alice");
+
+    let error = block_on(auth::login(&host, "alice", "wrong")).unwrap_err();
+    assert_eq!(format!("{error:#}"), "Incorrect username or password.");
+
+    let error = block_on(auth::login("http://", "alice", "secret")).unwrap_err();
+    assert_eq!(format!("{error:#}"), "Enter a valid server URL.");
+}
+
+#[test]
+fn album_art_bytes_decode_to_a_texture() {
+    let bytes = glib::Bytes::from_owned(PNG_1X1.to_vec());
+    let result = gtk::gdk::Texture::from_bytes(&bytes);
+    assert!(
+        result.is_ok(),
+        "album art response should decode as a GDK texture: {:?}",
+        result.err()
+    );
+}
+
+#[test]
+fn browse_endpoints_and_token_auth() {
+    let server = MockServer::start(mock_handler);
+    let session = Session {
+        server_url: server.base_url(),
+        access_token: TEST_TOKEN.to_string(),
+        user_id: "user-1".to_string(),
+        server_id: "srv-1".to_string(),
+        username: "alice".to_string(),
+    };
+    let client = Client::from_session(&session).unwrap();
+
+    let artists = block_on(api::get_artists(&client)).expect("artists");
+    assert_eq!(artists.len(), 1);
+    assert_eq!(artists[0].id, "artist-1");
+    assert_eq!(artists[0].name, "The Testers");
+
+    let albums = block_on(api::get_albums_for_artist(&client, "artist-1")).expect("albums");
+    assert_eq!(albums.len(), 1);
+    assert_eq!(albums[0].id, "album-1");
+    assert_eq!(albums[0].name, "Test Album");
+    assert_eq!(albums[0].production_year, Some(2024));
+
+    let tracks = block_on(api::get_tracks(&client, "album-1")).expect("tracks");
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].id, "track-1");
+    assert_eq!(tracks[0].name, "First Song");
+    assert_eq!(tracks[0].index_number, Some(1));
+    assert_eq!(tracks[0].album.as_deref(), Some("Test Album"));
+    assert_eq!(tracks[0].duration_secs(), Some(123));
+
+    let image = block_on(client.get_bytes("/Items/album-1/Images/Primary")).expect("image");
+    assert_eq!(image, PNG_1X1);
+
+    // A stale token surfaces as Unauthorized so the UI can return to login.
+    let stale = Client::new(&server.base_url(), Some("stale"), Some("user-1")).unwrap();
+    let error = block_on(api::get_artists(&stale)).unwrap_err();
+    assert!(error.downcast_ref::<Unauthorized>().is_some());
+
+    let requests = server.requests();
+    let artists_request = requests
+        .iter()
+        .find(|request| request.path() == "/Artists")
+        .expect("artists request");
+    assert_eq!(artists_request.header("x-emby-token"), Some(TEST_TOKEN));
+    assert_eq!(artists_request.query("UserId").as_deref(), Some("user-1"));
+
+    let albums_request = requests
+        .iter()
+        .find(|request| request.query("IncludeItemTypes").as_deref() == Some("MusicAlbum"))
+        .expect("albums request");
+    assert_eq!(
+        albums_request.query("ArtistIds").as_deref(),
+        Some("artist-1")
+    );
+    assert_eq!(albums_request.query("Recursive").as_deref(), Some("true"));
+
+    let tracks_request = requests
+        .iter()
+        .find(|request| request.query("IncludeItemTypes").as_deref() == Some("Audio"))
+        .expect("tracks request");
+    assert_eq!(tracks_request.query("ParentId").as_deref(), Some("album-1"));
+    assert_eq!(
+        tracks_request.query("SortBy").as_deref(),
+        Some("IndexNumber,SortName")
+    );
+}
+
+#[test]
+fn session_file_is_private_and_round_trips() {
+    let temp_dir = std::env::temp_dir().join(format!("jellygala-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::env::set_var("XDG_CONFIG_HOME", &temp_dir);
+
+    let session = Session {
+        server_url: "http://example.test:8096".to_string(),
+        access_token: "secret-token".to_string(),
+        user_id: "user-1".to_string(),
+        server_id: "srv-1".to_string(),
+        username: "alice".to_string(),
+    };
+    config::save_session(&session).expect("save session");
+
+    let path = temp_dir.join("jellygala").join("session.toml");
+    let metadata = std::fs::metadata(&path).expect("session file exists");
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+
+    let loaded = config::load_session().expect("load session");
+    assert_eq!(loaded.server_url, session.server_url);
+    assert_eq!(loaded.access_token, session.access_token);
+    assert_eq!(loaded.user_id, session.user_id);
+    assert_eq!(loaded.username, session.username);
+
+    config::clear_session();
+    assert!(config::load_session().is_none());
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn player_streams_with_auth_header_and_controls() {
+    let _ = gstreamer::init();
+    let server = MockServer::start(mock_handler);
+    let player = Player::new().expect("create player");
+
+    let uri = format!("{}/audio/track-1/stream", server.base_url());
+    player.play(&uri, TEST_TOKEN).expect("start playback");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut saw_header = false;
+    let mut ready = false;
+    while Instant::now() < deadline {
+        let requests = server.requests();
+        if requests.iter().any(|request| {
+            request.path() == "/audio/track-1/stream"
+                && request.header("x-emby-token") == Some(TEST_TOKEN)
+        }) {
+            saw_header = true;
+        }
+        if player.position_secs().is_some() && player.duration_secs().is_some() {
+            ready = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    assert!(
+        saw_header,
+        "stream request should carry the X-Emby-Token header"
+    );
+    assert!(
+        ready,
+        "playback should report position and duration (position={:?}, duration={:?})",
+        player.position_secs(),
+        player.duration_secs()
+    );
+    assert!(player.is_playing());
+
+    player.pause();
+    assert!(!player.is_playing());
+    assert!(player.toggle(), "toggle should resume a paused track");
+    assert!(player.is_playing());
+
+    player.seek(0);
+    player.stop();
+    assert!(!player.is_playing());
+}
