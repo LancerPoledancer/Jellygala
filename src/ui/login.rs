@@ -2,59 +2,105 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{Align, Box as GtkBox, Button, Entry, Label, Orientation, PasswordEntry, Spinner};
+use gtk::{Align, Box as GtkBox, Button, Entry, Image, Label, Orientation, PasswordEntry, Spinner};
 
 use crate::config::Session;
 use crate::jellyfin::auth;
+use crate::skin::SkinManager;
 use crate::ui::spawn_task;
 
-/// Builds the login screen and calls `on_success` on the main thread once authenticated.
-pub fn build<F>(message: Option<String>, on_success: F) -> GtkBox
+/// Builds the login screen: an invitation card on top of the active skin's
+/// background. Calls `on_success` on the main thread once authenticated.
+pub fn build<F>(message: Option<String>, manager: &Rc<SkinManager>, on_success: F) -> GtkBox
 where
     F: Fn(Session) + 'static,
 {
-    let root = GtkBox::new(Orientation::Vertical, 12);
+    let root = GtkBox::new(Orientation::Vertical, 0);
+    root.add_css_class("jg-login");
     root.set_halign(Align::Center);
     root.set_valign(Align::Center);
-    root.set_width_request(360);
+    root.set_hexpand(true);
+    root.set_vexpand(true);
+
+    let card = GtkBox::new(Orientation::Vertical, 12);
+    card.add_css_class("jg-card");
+    card.set_width_request(380);
+    card.set_halign(Align::Center);
+    card.set_valign(Align::Center);
+
+    let state = manager.state();
+    let sigil = Image::new();
+    sigil.add_css_class("jg-login-sigil");
+    sigil.set_halign(Align::Center);
+    let sigil_path = if state.theme.is_dark() {
+        state.skin.dir.join("ui/sigil.png")
+    } else {
+        state.skin.dir.join("ui/sigil-light.png")
+    };
+    if sigil_path.is_file() {
+        sigil.set_from_file(Some(&sigil_path));
+    } else {
+        sigil.set_visible(false);
+    }
 
     let heading = Label::new(Some("Jellygala"));
-    heading.add_css_class("title-1");
+    heading.add_css_class("jg-login-title");
+    heading.set_halign(Align::Center);
 
-    let subtitle = Label::new(Some("Sign in to your Jellyfin server"));
-    subtitle.add_css_class("dim-label");
+    let subtitle = Label::new(Some("A PRIVATE LISTENING ARCHIVE"));
+    subtitle.add_css_class("jg-login-sub");
+    subtitle.set_halign(Align::Center);
+
+    let invite = Label::builder()
+        .label("Present your credentials to be admitted.")
+        .wrap(true)
+        .justify(gtk::Justification::Center)
+        .halign(Align::Center)
+        .build();
+    invite.add_css_class("jg-dim");
 
     let server_entry = Entry::builder()
         .placeholder_text("http://localhost:8096")
         .build();
+    server_entry.add_css_class("jg-field");
     let username_entry = Entry::builder().placeholder_text("Username").build();
+    username_entry.add_css_class("jg-field");
     let password_entry = PasswordEntry::builder()
         .placeholder_text("Password")
         .show_peek_icon(true)
         .build();
+    password_entry.add_css_class("jg-field");
 
-    let login_button = Button::with_label("Log in");
-    login_button.add_css_class("suggested-action");
+    let login_button = Button::with_label("Enter the archive");
+    login_button.add_css_class("jg-btn");
+    login_button.add_css_class("jg-btn-primary");
+    login_button.set_hexpand(true);
 
     let spinner = Spinner::new();
     spinner.set_visible(false);
+    spinner.set_halign(Align::Center);
 
     let status_label = Label::builder()
         .label("")
         .wrap(true)
-        .xalign(0.5)
+        .justify(gtk::Justification::Center)
         .visible(false)
         .build();
-    status_label.add_css_class("error");
+    status_label.add_css_class("jg-status");
 
-    root.append(&heading);
-    root.append(&subtitle);
-    root.append(&server_entry);
-    root.append(&username_entry);
-    root.append(&password_entry);
-    root.append(&login_button);
-    root.append(&spinner);
-    root.append(&status_label);
+    card.append(&sigil);
+    card.append(&heading);
+    card.append(&subtitle);
+    card.append(&invite);
+    card.append(&spacer(4));
+    card.append(&server_entry);
+    card.append(&username_entry);
+    card.append(&password_entry);
+    card.append(&login_button);
+    card.append(&spinner);
+    card.append(&status_label);
+
+    root.append(&card);
 
     if let Some(message) = message {
         status_label.set_label(&message);
@@ -156,4 +202,10 @@ where
     }
 
     root
+}
+
+fn spacer(height: i32) -> GtkBox {
+    let spacer = GtkBox::new(Orientation::Vertical, 0);
+    spacer.set_size_request(-1, height);
+    spacer
 }

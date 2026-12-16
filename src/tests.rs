@@ -1,7 +1,9 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,9 +12,22 @@ use crate::config::{self, Session};
 use crate::jellyfin::api;
 use crate::jellyfin::auth;
 use crate::jellyfin::client::{Client, Unauthorized};
+use crate::playback_controller::{AlbumContext, PlaybackController};
 use crate::player::Player;
 
 const TEST_TOKEN: &str = "tok";
+
+/// GStreamer bus watches and GLib timeouts both live on the global default
+/// main context, and bus watch closures are thread-bound. Tests that create a
+/// player therefore have to run one at a time, or one test's loop could
+/// dispatch another test's watch from the wrong thread.
+static AUDIO_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn audio_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    AUDIO_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 // 1x1 red PNG.
 const PNG_1X1: &[u8] = &[
@@ -271,7 +286,7 @@ fn mock_handler(request: &Request) -> (u16, &'static str, Vec<u8>) {
                 Some("Audio") => (
                     200,
                     JSON,
-                    br#"{"Items":[{"Id":"track-1","Name":"First Song","IndexNumber":1,"RunTimeTicks":1230000000,"Album":"Test Album"}],"TotalRecordCount":1}"#
+                    br#"{"Items":[{"Id":"track-1","Name":"First Song","IndexNumber":1,"RunTimeTicks":1230000000,"Album":"Test Album"},{"Id":"track-2","Name":"Second Song","IndexNumber":2,"RunTimeTicks":1230000000,"Album":"Test Album"}],"TotalRecordCount":2}"#
                         .to_vec(),
                 ),
                 _ => (200, JSON, br#"{"Items":[]}"#.to_vec()),
@@ -359,12 +374,14 @@ fn browse_endpoints_and_token_auth() {
     assert_eq!(albums[0].production_year, Some(2024));
 
     let tracks = block_on(api::get_tracks(&client, "album-1")).expect("tracks");
-    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks.len(), 2);
     assert_eq!(tracks[0].id, "track-1");
     assert_eq!(tracks[0].name, "First Song");
     assert_eq!(tracks[0].index_number, Some(1));
     assert_eq!(tracks[0].album.as_deref(), Some("Test Album"));
     assert_eq!(tracks[0].duration_secs(), Some(123));
+    assert_eq!(tracks[1].id, "track-2");
+    assert_eq!(tracks[1].name, "Second Song");
 
     let image = block_on(client.get_bytes("/Items/album-1/Images/Primary")).expect("image");
     assert_eq!(image, PNG_1X1);
@@ -430,11 +447,47 @@ fn session_file_is_private_and_round_trips() {
 
     config::clear_session();
     assert!(config::load_session().is_none());
+
+    // Settings live in the same config dir, so round-trip them here too.
+    let defaults = config::load_settings();
+    assert_eq!(defaults.skin, "deco");
+    assert_eq!(defaults.theme, config::ThemeMode::System);
+    assert!((defaults.volume - 1.0).abs() < f64::EPSILON);
+
+    let settings = config::Settings {
+        skin: "glass".to_string(),
+        theme: config::ThemeMode::Dark,
+        volume: 0.37,
+    };
+    config::save_settings(&settings).expect("save settings");
+    let loaded = config::load_settings();
+    assert_eq!(loaded.skin, "glass");
+    assert_eq!(loaded.theme, config::ThemeMode::Dark);
+    assert!((loaded.volume - 0.37).abs() < 1e-9);
+
+    // Out-of-range values are clamped rather than trusted.
+    config::save_settings(&config::Settings {
+        skin: "  ".to_string(),
+        theme: config::ThemeMode::Light,
+        volume: 4.0,
+    })
+    .expect("save settings");
+    let loaded = config::load_settings();
+    assert_eq!(loaded.skin, "deco");
+    assert!((loaded.volume - 1.0).abs() < f64::EPSILON);
+
+    let settings_path = temp_dir.join("jellygala").join("settings.toml");
+    std::fs::write(&settings_path, "not toml at all").expect("corrupt settings");
+    let loaded = config::load_settings();
+    assert_eq!(loaded.skin, "deco");
+    assert_eq!(loaded.theme, config::ThemeMode::System);
+
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
 #[test]
 fn player_streams_with_auth_header_and_controls() {
+    let _audio = audio_test_guard();
     let _ = gstreamer::init();
     let server = MockServer::start(mock_handler);
     let player = Player::new().expect("create player");
@@ -477,7 +530,91 @@ fn player_streams_with_auth_header_and_controls() {
     assert!(player.toggle(), "toggle should resume a paused track");
     assert!(player.is_playing());
 
+    // Audio sinks quantise the volume property, so compare loosely.
+    player.set_volume(0.42);
+    assert!(
+        (player.volume() - 0.42).abs() < 0.01,
+        "volume should round-trip: got {}",
+        player.volume()
+    );
+    player.set_volume(2.0);
+    assert!(
+        (player.volume() - 1.0).abs() < 0.01,
+        "volume is clamped to 1.0: got {}",
+        player.volume()
+    );
+
     player.seek(0);
     player.stop();
     assert!(!player.is_playing());
+    assert!(!player.has_track());
+}
+
+#[test]
+fn controller_advances_to_the_next_track_on_eos() {
+    let _audio = audio_test_guard();
+    let _ = gstreamer::init();
+    let server = MockServer::start(mock_handler);
+    let session = Session {
+        server_url: server.base_url(),
+        access_token: TEST_TOKEN.to_string(),
+        user_id: "user-1".to_string(),
+        server_id: "srv-1".to_string(),
+        username: "alice".to_string(),
+    };
+    let tracks = vec![
+        api::Track {
+            id: "track-1".to_string(),
+            name: "First Song".to_string(),
+            index_number: Some(1),
+            run_time_ticks: Some(1_500_000_000),
+            album: Some("Test Album".to_string()),
+        },
+        api::Track {
+            id: "track-2".to_string(),
+            name: "Second Song".to_string(),
+            index_number: Some(2),
+            run_time_ticks: Some(1_500_000_000),
+            album: Some("Test Album".to_string()),
+        },
+    ];
+    let album = AlbumContext {
+        album_id: "album-1".to_string(),
+        album_name: "Test Album".to_string(),
+        artist_name: "The Testers".to_string(),
+    };
+
+    let client = Client::from_session(&session).unwrap();
+    let player = Rc::new(Player::new().expect("create player"));
+    let controller = Rc::new(PlaybackController::new(player, client));
+    controller.install();
+    controller.play_album(&album, &tracks, 0);
+    assert_eq!(controller.snapshot().current, Some(0));
+
+    let main_loop = glib::MainLoop::new(None, false);
+    let loop_for_timeout = main_loop.clone();
+    let controller_for_timeout = controller.clone();
+    let advanced = Rc::new(Cell::new(false));
+    let advanced_for_timeout = advanced.clone();
+    let started = Instant::now();
+    glib::timeout_add_local(Duration::from_millis(100), move || {
+        if controller_for_timeout.snapshot().current == Some(1) {
+            advanced_for_timeout.set(true);
+            loop_for_timeout.quit();
+            return glib::ControlFlow::Break;
+        }
+        if started.elapsed() > Duration::from_secs(10) {
+            loop_for_timeout.quit();
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+
+    main_loop.run();
+    controller.stop();
+
+    assert!(
+        advanced.get(),
+        "reaching end-of-stream should advance the queue to track 2"
+    );
 }

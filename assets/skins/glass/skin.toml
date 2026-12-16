@@ -1,0 +1,20 @@
+id = "glass"
+name = "Liquid Glass"
+description = "Soft frosted panes and drifting colour over your album art."
+author = "Jellygala"
+fonts = []
+
+[background]
+kind = "liquid"
+
+[background.dark]
+base = "#0c0f16"
+line = "#8ab4ff"
+glow = "#7c5cff"
+ring = "#4cc9f0"
+
+[background.light]
+base = "#eef1f7"
+line = "#7c5cff"
+glow = "#59c2ff"
+ring = "#a8b6ff"

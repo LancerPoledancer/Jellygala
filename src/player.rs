@@ -22,6 +22,7 @@ pub struct Player {
     token: Arc<Mutex<String>>,
     playing: Rc<Cell<bool>>,
     has_track: Cell<bool>,
+    volume: Cell<f64>,
     event_handler: EventHandler,
     _bus_guard: gst::bus::BusWatchGuard,
 }
@@ -113,6 +114,7 @@ impl Player {
             token,
             playing,
             has_track: Cell::new(false),
+            volume: Cell::new(1.0),
             event_handler,
             _bus_guard: bus_guard,
         })
@@ -155,15 +157,6 @@ impl Player {
         }
     }
 
-    pub fn toggle(&self) -> bool {
-        if self.playing.get() {
-            self.pause();
-        } else {
-            self.resume();
-        }
-        self.playing.get()
-    }
-
     pub fn stop(&self) {
         self.playing.set(false);
         self.has_track.set(false);
@@ -172,6 +165,24 @@ impl Player {
 
     pub fn is_playing(&self) -> bool {
         self.playing.get()
+    }
+
+    /// Whether a track is currently loaded (playing, paused, or just ended).
+    pub fn has_track(&self) -> bool {
+        self.has_track.get()
+    }
+
+    /// Sets the output volume. The value is kept here as well, because playbin3
+    /// forwards it to whichever audio sink it creates; before a sink exists the
+    /// property read-back is not authoritative.
+    pub fn set_volume(&self, volume: f64) {
+        let volume = volume.clamp(0.0, 1.0);
+        self.volume.set(volume);
+        self.playbin.set_property("volume", volume);
+    }
+
+    pub fn volume(&self) -> f64 {
+        self.volume.get()
     }
 
     pub fn position_secs(&self) -> Option<u64> {

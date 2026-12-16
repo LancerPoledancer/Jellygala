@@ -1,0 +1,457 @@
+/*
+ * Liquid Glass.
+ *
+ * Soft frosted panes, large radii, and drifting colour. The same widgets as
+ * every other skin; only the surface treatment changes.
+ */
+
+window.jg-window {
+  --jg-bg: #0c0f16;
+  --jg-panel: rgba(255, 255, 255, 0.055);
+  --jg-panel-raised: rgba(255, 255, 255, 0.10);
+  --jg-sunken: rgba(0, 0, 0, 0.25);
+  --jg-line: rgba(255, 255, 255, 0.10);
+  --jg-line-strong: rgba(255, 255, 255, 0.20);
+  --jg-text: #f2f5fb;
+  --jg-soft: #c3cbdb;
+  --jg-muted: #94a0b4;
+  --jg-accent: #9cc2ff;
+  --jg-accent-strong: #cfe0ff;
+  --jg-accent-wash: rgba(156, 194, 255, 0.16);
+  --jg-accent-ink: #0b1524;
+  --jg-danger: #ff9aa4;
+  --jg-success: #8be5c4;
+  --jg-radius: 12px;
+  --jg-panel-radius: 22px;
+  --jg-panel-border: 1px;
+  --jg-row-radius: 10px;
+  --jg-blur: 18px;
+  --jg-font-display: "Cantarell", "Noto Sans", sans-serif;
+  --jg-font-label: "Cantarell", "Noto Sans", sans-serif;
+  --jg-font-body: "Cantarell", "Noto Sans", sans-serif;
+  --jg-display-tracking: -0.01em;
+  --jg-label-spacing: 0.02em;
+  --jg-label-transform: none;
+  --jg-frame: none;
+  --jg-shadow: 0 18px 48px rgba(0, 0, 0, 0.34);
+}
+
+window.jg-window.jg-theme-light {
+  --jg-bg: #eef1f7;
+  --jg-panel: rgba(255, 255, 255, 0.62);
+  --jg-panel-raised: rgba(255, 255, 255, 0.82);
+  --jg-sunken: rgba(20, 32, 52, 0.07);
+  --jg-line: rgba(23, 32, 46, 0.10);
+  --jg-line-strong: rgba(23, 32, 46, 0.20);
+  --jg-text: #17202e;
+  --jg-soft: #45536a;
+  --jg-muted: #66748c;
+  --jg-accent: #2f6bd8;
+  --jg-accent-strong: #1c4fae;
+  --jg-accent-wash: rgba(47, 107, 216, 0.12);
+  --jg-accent-ink: #ffffff;
+  --jg-danger: #b02a37;
+  --jg-success: #1f7a5c;
+  --jg-shadow: 0 18px 42px rgba(31, 45, 66, 0.16);
+}
+
+/* ---------- Shell ---------- */
+
+headerbar.jg-header {
+  min-height: 54px;
+  background-color: var(--jg-bg);
+  background-image: none;
+  border-bottom: 1px solid var(--jg-line);
+}
+
+.jg-wordmark {
+  font-family: var(--jg-font-display);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.jg-tagline {
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: var(--jg-muted);
+}
+
+/* ---------- Panels ---------- */
+
+.jg-panel {
+  border-radius: var(--jg-panel-radius);
+  border-color: var(--jg-line);
+  background-image: linear-gradient(
+    to bottom right,
+    rgba(255, 255, 255, 0.10),
+    rgba(255, 255, 255, 0.02)
+  );
+  backdrop-filter: blur(var(--jg-blur));
+  box-shadow: var(--jg-shadow);
+  padding: 14px 10px 10px 10px;
+}
+
+.jg-theme-light .jg-panel {
+  background-image: linear-gradient(
+    to bottom right,
+    rgba(255, 255, 255, 0.72),
+    rgba(255, 255, 255, 0.38)
+  );
+}
+
+.jg-panel-header {
+  padding: 0 6px;
+}
+
+.jg-panel-title {
+  font-family: var(--jg-font-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--jg-text);
+}
+
+.jg-count {
+  font-family: var(--jg-font-label);
+  font-size: 10px;
+  background-color: var(--jg-sunken);
+  border-radius: 999px;
+  padding: 1px 8px;
+  color: var(--jg-muted);
+}
+
+.jg-rule {
+  margin: 8px 4px;
+  background-color: var(--jg-line);
+}
+
+.jg-list > row.jg-row {
+  border-radius: var(--jg-row-radius);
+  margin: 1px 0;
+}
+
+.jg-list > row.jg-row:hover {
+  background-color: var(--jg-accent-wash);
+}
+
+.jg-row-box {
+  padding: 7px 10px 7px 8px;
+}
+
+.jg-row-title {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.jg-row-index {
+  font-family: var(--jg-font-label);
+  color: var(--jg-muted);
+}
+
+.jg-now-playing .jg-row-marker {
+  background-color: var(--jg-accent);
+  box-shadow: 0 0 6px rgba(156, 194, 255, 0.8);
+}
+
+.jg-now-playing .jg-row-title {
+  color: var(--jg-accent-strong);
+}
+
+.jg-theme-light .jg-now-playing .jg-row-title {
+  color: var(--jg-accent);
+}
+
+/* ---------- Album header ---------- */
+
+.jg-cover {
+  border-radius: 16px;
+  border: 1px solid var(--jg-line-strong);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.30);
+}
+
+.jg-album-title {
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.jg-album-meta {
+  font-family: var(--jg-font-label);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--jg-muted);
+}
+
+/* ---------- Buttons ---------- */
+
+button.jg-btn {
+  min-height: 30px;
+  padding: 3px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--jg-line-strong);
+  font-family: var(--jg-font-body);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--jg-text);
+}
+
+button.jg-btn.jg-btn-primary {
+  background-image: linear-gradient(
+    to bottom,
+    var(--jg-accent-strong),
+    var(--jg-accent)
+  );
+  border-color: transparent;
+  color: var(--jg-accent-ink);
+  box-shadow: 0 6px 18px rgba(90, 140, 230, 0.28);
+}
+
+button.jg-btn.jg-btn-primary:hover {
+  background-image: linear-gradient(
+    to bottom,
+    #e2edff,
+    var(--jg-accent-strong)
+  );
+}
+
+button.jg-icon-btn {
+  border-radius: 999px;
+  min-width: 34px;
+  min-height: 34px;
+}
+
+button.jg-icon-btn.active {
+  background-color: var(--jg-accent-wash);
+  border-color: var(--jg-accent);
+  color: var(--jg-accent-strong);
+}
+
+button.jg-play {
+  border-radius: 999px;
+  background-image: linear-gradient(
+    to bottom,
+    var(--jg-accent-strong),
+    var(--jg-accent)
+  );
+  border-color: transparent;
+  color: var(--jg-accent-ink);
+  box-shadow: 0 8px 22px rgba(90, 140, 230, 0.35);
+}
+
+.jg-seek scale trough,
+.jg-volume scale trough {
+  border-radius: 999px;
+  background-color: var(--jg-sunken);
+  min-height: 5px;
+}
+
+.jg-seek scale highlight,
+.jg-volume scale highlight {
+  border-radius: 999px;
+  background-image: linear-gradient(to right, var(--jg-accent), var(--jg-accent-strong));
+}
+
+.jg-seek scale slider,
+.jg-volume scale slider {
+  border-radius: 999px;
+  background-color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.jg-volume scale slider {
+  background-color: var(--jg-accent-strong);
+}
+
+/* ---------- Transport ---------- */
+
+.jg-transport {
+  margin: 0 14px 14px 14px;
+  padding: 10px 18px 12px 18px;
+  border: 1px solid var(--jg-line);
+  border-radius: 24px;
+  background-color: var(--jg-panel);
+  background-image: linear-gradient(
+    to bottom right,
+    rgba(255, 255, 255, 0.12),
+    rgba(255, 255, 255, 0.03)
+  );
+  backdrop-filter: blur(var(--jg-blur));
+  box-shadow: var(--jg-shadow);
+}
+
+.jg-theme-light .jg-transport {
+  background-image: linear-gradient(
+    to bottom right,
+    rgba(255, 255, 255, 0.80),
+    rgba(255, 255, 255, 0.44)
+  );
+}
+
+.jg-transport-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.jg-transport-artist {
+  font-family: var(--jg-font-label);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--jg-muted);
+}
+
+.jg-transport-cover {
+  border-radius: 12px;
+  border: 1px solid var(--jg-line-strong);
+}
+
+/* ---------- Queue ---------- */
+
+.jg-queue-panel {
+  border-left: 1px solid var(--jg-line);
+  border-radius: 24px 0 0 24px;
+  background-color: var(--jg-panel);
+  background-image: linear-gradient(
+    to bottom right,
+    rgba(255, 255, 255, 0.14),
+    rgba(255, 255, 255, 0.04)
+  );
+  backdrop-filter: blur(var(--jg-blur));
+  box-shadow: -24px 0 60px rgba(0, 0, 0, 0.30);
+}
+
+.jg-theme-light .jg-queue-panel {
+  background-image: linear-gradient(
+    to bottom right,
+    rgba(255, 255, 255, 0.84),
+    rgba(255, 255, 255, 0.52)
+  );
+}
+
+.jg-queue-row {
+  border-radius: var(--jg-row-radius);
+  margin: 1px 0;
+}
+
+.jg-queue-title {
+  font-family: var(--jg-font-body);
+  font-size: 12px;
+}
+
+.jg-queue-artist {
+  font-family: var(--jg-font-label);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+.jg-queue-heading {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.jg-queue-footer {
+  border-top: 1px solid var(--jg-line);
+}
+
+/* ---------- Menus and login ---------- */
+
+popover.jg-menu {
+  border-radius: 16px;
+  background-color: var(--jg-panel-raised);
+  background-image: none;
+  border: 1px solid var(--jg-line-strong);
+  padding: 8px;
+  box-shadow: 0 20px 46px rgba(0, 0, 0, 0.35);
+}
+
+popover.jg-menu contents {
+  background: transparent;
+}
+
+popover.jg-menu button.jg-menu-item {
+  border-radius: 10px;
+  font-family: var(--jg-font-body);
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+popover.jg-menu label.jg-menu-heading {
+  font-family: var(--jg-font-label);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--jg-muted);
+}
+
+popover.jg-menu checkbutton.jg-menu-check {
+  border-radius: 10px;
+  font-family: var(--jg-font-body);
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+.jg-card {
+  background-color: var(--jg-panel);
+  background-image: linear-gradient(
+    to bottom right,
+    rgba(255, 255, 255, 0.14),
+    rgba(255, 255, 255, 0.04)
+  );
+  backdrop-filter: blur(var(--jg-blur));
+  box-shadow: var(--jg-shadow);
+  border-radius: 26px;
+  border: 1px solid var(--jg-line);
+  padding: 26px 30px 28px 30px;
+}
+
+.jg-theme-light .jg-card {
+  background-image: linear-gradient(
+    to bottom right,
+    rgba(255, 255, 255, 0.86),
+    rgba(255, 255, 255, 0.54)
+  );
+}
+
+.jg-login-title {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.jg-login-sub {
+  font-family: var(--jg-font-label);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--jg-muted);
+}
+
+.jg-field {
+  border-radius: 12px;
+  background-color: var(--jg-sunken);
+  border: 1px solid var(--jg-line);
+}
+
+.jg-field:focus-within,
+.jg-field:focus {
+  border-color: var(--jg-accent);
+  box-shadow: 0 0 0 3px var(--jg-accent-wash);
+}
+
+.jg-scrim {
+  background-color: rgba(5, 8, 14, 0.45);
+}
+
+.jg-empty {
+  font-family: var(--jg-font-label);
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+}

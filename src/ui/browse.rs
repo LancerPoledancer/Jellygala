@@ -1,26 +1,31 @@
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{
-    Align, Box as GtkBox, Button, HeaderBar, Label, ListBox, ListBoxRow, Orientation, Paned,
-    Picture, PolicyType, ScrolledWindow, SelectionMode, Separator,
+    Align, Box as GtkBox, Button, GestureClick, HeaderBar, Image, Label, ListBox, ListBoxRow,
+    Orientation, Overlay, Paned, Picture, PolicyType, Popover, ScrolledWindow, SelectionMode,
 };
 
 use crate::jellyfin::api::{self, Album, Artist, Track};
 use crate::jellyfin::client::{Client, Unauthorized};
-use crate::player::Player;
+use crate::playback_controller::{AlbumContext, PlaybackController, PlaybackSnapshot};
+use crate::skin::SkinManager;
+use crate::ui::appearance::AppearanceMenu;
+use crate::ui::art::ArtCache;
+use crate::ui::playback::PlaybackBar;
+use crate::ui::queue::QueuePanel;
+use crate::ui::spawn_task;
+use crate::ui::{Notice, SnapshotBus};
 
-use super::playback::PlaybackBar;
-use super::spawn_task;
-
-const ART_CACHE_CAPACITY: usize = 64;
+const ART_CACHE_CAPACITY: usize = 96;
+const HEADER_ART_SIZE: u32 = 300;
 
 #[derive(Clone)]
 struct Column {
     root: GtkBox,
     heading: Label,
+    count: Label,
     list: ListBox,
     status: Label,
 }
@@ -28,13 +33,23 @@ struct Column {
 impl Column {
     fn new(title: &str) -> Self {
         let root = GtkBox::new(Orientation::Vertical, 0);
+        root.add_css_class("jg-panel");
 
-        let heading = Label::builder().label(title).xalign(0.0).build();
-        heading.add_css_class("heading");
-        heading.set_margin_top(8);
-        heading.set_margin_bottom(6);
-        heading.set_margin_start(10);
-        heading.set_margin_end(10);
+        let heading = Label::builder()
+            .label(title)
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        heading.add_css_class("jg-panel-title");
+
+        let count = Label::new(None);
+        count.add_css_class("jg-count");
+        count.set_visible(false);
+
+        let header = GtkBox::new(Orientation::Horizontal, 6);
+        header.add_css_class("jg-panel-header");
+        header.append(&heading);
+        header.append(&count);
 
         let status = Label::builder()
             .label("")
@@ -42,28 +57,28 @@ impl Column {
             .wrap(true)
             .visible(false)
             .build();
-        status.add_css_class("dim-label");
-        status.set_margin_top(6);
-        status.set_margin_bottom(6);
-        status.set_margin_start(10);
-        status.set_margin_end(10);
+        status.add_css_class("jg-empty");
 
         let list = ListBox::builder()
             .selection_mode(SelectionMode::Single)
             .build();
+        list.add_css_class("jg-list");
         let scrolled = ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Never)
             .vexpand(true)
             .child(&list)
             .build();
+        scrolled.add_css_class("jg-panel-body");
 
-        root.append(&heading);
+        root.append(&header);
+        root.append(&rule());
         root.append(&status);
         root.append(&scrolled);
 
         Self {
             root,
             heading,
+            count,
             list,
             status,
         }
@@ -78,6 +93,26 @@ impl Column {
             None => self.status.set_visible(false),
         }
     }
+
+    fn set_count(&self, count: usize) {
+        if count == 0 {
+            self.count.set_visible(false);
+        } else {
+            self.count.set_label(&count.to_string());
+            self.count.set_visible(true);
+        }
+    }
+
+    fn set_title(&self, title: &str) {
+        self.heading.set_label(title);
+    }
+}
+
+fn rule() -> GtkBox {
+    let rule = GtkBox::new(Orientation::Horizontal, 0);
+    rule.add_css_class("jg-rule");
+    rule.set_size_request(-1, 1);
+    rule
 }
 
 fn clear_list(list: &ListBox) {
@@ -86,20 +121,72 @@ fn clear_list(list: &ListBox) {
     }
 }
 
-fn make_row(text: &str) -> ListBoxRow {
-    let label = Label::builder()
-        .label(text)
+fn format_time(seconds: u64) -> String {
+    let minutes = seconds / 60;
+    let secs = seconds % 60;
+    format!("{minutes}:{secs:02}")
+}
+
+/// One row for the artist, album, and track columns.
+fn make_row(title: &str, secondary: Option<&str>, index: Option<&str>) -> ListBoxRow {
+    let marker = GtkBox::new(Orientation::Vertical, 0);
+    marker.add_css_class("jg-row-marker");
+    marker.set_size_request(3, 16);
+    marker.set_valign(Align::Center);
+
+    let body = GtkBox::new(Orientation::Horizontal, 8);
+    body.add_css_class("jg-row-box");
+    body.append(&marker);
+
+    if let Some(index) = index {
+        let label = Label::builder().label(index).xalign(0.0).build();
+        label.add_css_class("jg-row-index");
+        body.append(&label);
+    }
+
+    let title_label = Label::builder()
+        .label(title)
         .xalign(0.0)
         .hexpand(true)
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .build();
-    label.set_margin_top(6);
-    label.set_margin_bottom(6);
-    label.set_margin_start(10);
-    label.set_margin_end(10);
+    title_label.add_css_class("jg-row-title");
+
+    let text = GtkBox::new(Orientation::Vertical, 0);
+    text.set_hexpand(true);
+    text.set_valign(Align::Center);
+    text.append(&title_label);
+    if let Some(secondary) = secondary {
+        let sub = Label::builder()
+            .label(secondary)
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        sub.add_css_class("jg-row-sub");
+        text.append(&sub);
+    }
+    body.append(&text);
+
     let row = ListBoxRow::new();
-    row.set_child(Some(&label));
+    row.add_css_class("jg-row");
+    row.set_child(Some(&body));
     row
+}
+
+fn mark_now_playing(list: &ListBox, track_id: Option<&str>) {
+    let mut child = list.first_child();
+    while let Some(widget) = child {
+        let next = widget.next_sibling();
+        if let Some(row) = widget.downcast_ref::<ListBoxRow>() {
+            let is_current = track_id.map(|id| row.widget_name() == id).unwrap_or(false);
+            if is_current {
+                row.add_css_class("jg-now-playing");
+            } else {
+                row.remove_css_class("jg-now-playing");
+            }
+        }
+        child = next;
+    }
 }
 
 fn error_page(message: &str, on_logout: Rc<dyn Fn()>) -> GtkBox {
@@ -107,18 +194,31 @@ fn error_page(message: &str, on_logout: Rc<dyn Fn()>) -> GtkBox {
     root.set_halign(Align::Center);
     root.set_valign(Align::Center);
     let label = Label::builder().label(message).wrap(true).build();
-    let button = Button::with_label("Back to login");
+    let button = Button::with_label("Return to the entrance");
+    button.add_css_class("jg-btn");
     button.connect_clicked(move |_| on_logout());
     root.append(&label);
     root.append(&button);
     root
 }
 
-/// Builds the artist -> album -> tracks browser with its transport bar.
+fn apply_sigil(image: &Image, state: &crate::skin::SkinState) {
+    let path = if state.theme.is_dark() {
+        state.skin.dir.join("ui/sigil.png")
+    } else {
+        state.skin.dir.join("ui/sigil-light.png")
+    };
+    set_sigil(image, &path);
+}
+
+/// Builds the artist -> album -> tracks browser, transport, and queue ledger.
+#[allow(clippy::too_many_arguments)]
 pub fn build(
     window: &gtk::ApplicationWindow,
     session: crate::config::Session,
-    player: Rc<Player>,
+    player: Rc<crate::player::Player>,
+    manager: &Rc<SkinManager>,
+    notice: Notice,
     on_logout: Rc<dyn Fn()>,
 ) -> GtkBox {
     let client = match Client::from_session(&session) {
@@ -131,24 +231,85 @@ pub fn build(
         }
     };
 
+    let controller = Rc::new(PlaybackController::new(player, client.clone()));
+    controller.install();
+    let bus = SnapshotBus::new();
+    {
+        let bus = bus.clone();
+        controller.set_on_change(move |snapshot| bus.emit(snapshot));
+    }
+    {
+        let notice = notice.clone();
+        controller.set_on_error(move |message| notice(Some(message)));
+    }
+    let bus = &bus;
+    let art = ArtCache::new(ART_CACHE_CAPACITY);
+    let art = &art;
+    let appearance = AppearanceMenu::new(manager);
+
+    // ----- header -----
+
     let header = HeaderBar::new();
-    let title_text = if session.username.is_empty() {
-        "Jellygala".to_string()
+    header.add_css_class("jg-header");
+
+    let sigil = Image::new();
+    sigil.add_css_class("jg-sigil");
+    sigil.set_visible(false);
+
+    let wordmark = Label::new(Some("Jellygala"));
+    wordmark.add_css_class("jg-wordmark");
+    let tagline = Label::new(Some("PRIVATE LISTENING ARCHIVE"));
+    tagline.add_css_class("jg-tagline");
+    let brand_text = GtkBox::new(Orientation::Vertical, 0);
+    brand_text.set_valign(Align::Center);
+    brand_text.append(&wordmark);
+    brand_text.append(&tagline);
+    let brand = GtkBox::new(Orientation::Horizontal, 10);
+    brand.add_css_class("jg-brand");
+    brand.append(&sigil);
+    brand.append(&brand_text);
+    header.set_title_widget(Some(&brand));
+
+    let user_label = Label::new(Some(if session.username.is_empty() {
+        ""
     } else {
-        format!("Jellygala — {}", session.username)
-    };
-    let title_label = Label::new(Some(&title_text));
-    header.set_title_widget(Some(&title_label));
+        &session.username
+    }));
+    user_label.add_css_class("jg-header-user");
     let logout_button = Button::with_label("Log out");
+    logout_button.add_css_class("jg-btn");
     logout_button.set_tooltip_text(Some("Sign out and clear the saved session"));
     header.pack_end(&logout_button);
+    header.pack_end(&user_label);
+    header.pack_end(&appearance.button);
     window.set_titlebar(Some(&header));
     window.set_title(Some("Jellygala"));
 
     {
+        let controller = controller.clone();
         let on_logout = on_logout.clone();
-        logout_button.connect_clicked(move |_| on_logout());
+        logout_button.connect_clicked(move |_| {
+            controller.stop();
+            on_logout();
+        });
     }
+
+    // Keep the brand sigil and the appearance menu in sync with the skin.
+    {
+        let state = manager.state();
+        apply_sigil(&sigil, &state);
+        appearance.refresh(&state);
+        let sigil = sigil.downgrade();
+        let appearance = appearance.clone();
+        manager.add_listener(move |state| {
+            if let Some(sigil) = sigil.upgrade() {
+                apply_sigil(&sigil, state);
+            }
+            appearance.refresh(state);
+        });
+    }
+
+    // ----- columns -----
 
     let artists_col = Column::new("Artists");
     let albums_col = Column::new("Albums");
@@ -156,31 +317,83 @@ pub fn build(
     albums_col.set_status(Some("Select an artist."));
     tracks_col.set_status(Some("Select an album."));
 
-    let picture = Picture::new();
-    picture.set_content_fit(gtk::ContentFit::Cover);
-    picture.set_can_shrink(true);
-    picture.set_size_request(160, 160);
-    picture.set_halign(Align::Center);
-    picture.set_margin_top(8);
-    picture.set_margin_bottom(4);
-    picture.set_visible(false);
-    tracks_col
-        .root
-        .insert_child_after(&picture, Some(&tracks_col.heading));
+    let album_header = GtkBox::new(Orientation::Horizontal, 14);
+    album_header.add_css_class("jg-album-header");
+    album_header.set_visible(false);
+    album_header.set_valign(Align::Center);
 
-    let playback = PlaybackBar::new(player.clone());
+    let header_cover = Picture::new();
+    header_cover.set_content_fit(gtk::ContentFit::Cover);
+    header_cover.set_size_request(72, 72);
+    header_cover.add_css_class("jg-cover");
+    header_cover.set_visible(false);
+
+    let album_title = Label::builder()
+        .label("")
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    album_title.add_css_class("jg-album-title");
+    let album_meta = Label::builder().label("").xalign(0.0).build();
+    album_meta.add_css_class("jg-album-meta");
+    let album_text = GtkBox::new(Orientation::Vertical, 2);
+    album_text.set_hexpand(true);
+    album_text.set_valign(Align::Center);
+    album_text.append(&album_title);
+    album_text.append(&album_meta);
+
+    let play_album = Button::with_label("Play album");
+    play_album.add_css_class("jg-btn");
+    play_album.add_css_class("jg-btn-primary");
+    play_album.set_sensitive(false);
+    let queue_album = Button::with_label("Add to queue");
+    queue_album.add_css_class("jg-btn");
+    queue_album.set_sensitive(false);
+
+    album_header.append(&header_cover);
+    album_header.append(&album_text);
+    album_header.append(&play_album);
+    album_header.append(&queue_album);
+
+    // ----- data -----
 
     let artists_data: Rc<RefCell<Vec<Artist>>> = Rc::new(RefCell::new(Vec::new()));
     let albums_data: Rc<RefCell<Vec<Album>>> = Rc::new(RefCell::new(Vec::new()));
     let tracks_data: Rc<RefCell<Vec<Track>>> = Rc::new(RefCell::new(Vec::new()));
-    let albums_generation = Rc::new(Cell::new(0u64));
-    let tracks_generation = Rc::new(Cell::new(0u64));
-    let art_cache: Rc<RefCell<HashMap<String, gtk::gdk::Texture>>> =
-        Rc::new(RefCell::new(HashMap::new()));
-    let art_order: Rc<RefCell<VecDeque<String>>> = Rc::new(RefCell::new(VecDeque::new()));
+    let album_context: Rc<RefCell<Option<AlbumContext>>> = Rc::new(RefCell::new(None));
+    let selected_artist: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let albums_generation = Rc::new(std::cell::Cell::new(0u64));
+    let tracks_generation = Rc::new(std::cell::Cell::new(0u64));
 
-    // Initial load: artists.
-    artists_col.set_status(Some("Loading artists…"));
+    // ----- transport and queue -----
+
+    let queue_holder: Rc<RefCell<Option<Rc<QueuePanel>>>> = Rc::new(RefCell::new(None));
+
+    let on_queue: Rc<dyn Fn()> = {
+        let queue_holder = queue_holder.clone();
+        Rc::new(move || {
+            if let Some(queue) = queue_holder.borrow().as_ref() {
+                queue.toggle();
+            }
+        })
+    };
+
+    let playback = PlaybackBar::new(controller.clone(), client.clone(), bus, art, on_queue);
+
+    let close_queue: Rc<dyn Fn()> = {
+        let queue_holder = queue_holder.clone();
+        Rc::new(move || {
+            if let Some(queue) = queue_holder.borrow().as_ref() {
+                queue.close();
+            }
+        })
+    };
+    let queue = QueuePanel::new(controller.clone(), client.clone(), bus, art, close_queue);
+    *queue_holder.borrow_mut() = Some(queue.clone());
+
+    // ----- initial load: artists -----
+
+    artists_col.set_status(Some("Consulting the archive…"));
     {
         let client_task = client.clone();
         let artists_col_ui = artists_col.clone();
@@ -191,12 +404,15 @@ pub fn build(
             move |result| match result {
                 Ok(artists) => {
                     clear_list(&artists_col_ui.list);
+                    artists_col_ui.set_count(artists.len());
                     if artists.is_empty() {
-                        artists_col_ui.set_status(Some("No artists found on this server."));
+                        artists_col_ui.set_status(Some("No artists in this archive."));
                     } else {
                         artists_col_ui.set_status(None);
                         for artist in &artists {
-                            artists_col_ui.list.append(&make_row(&artist.name));
+                            let row = make_row(&artist.name, None, None);
+                            row.set_widget_name(&artist.id);
+                            artists_col_ui.list.append(&row);
                         }
                     }
                     *artists_data_ui.borrow_mut() = artists;
@@ -212,7 +428,8 @@ pub fn build(
         );
     }
 
-    // Artist selected -> load albums.
+    // ----- artist selected -> albums -----
+
     {
         let artists_data = artists_data.clone();
         let albums_col = albums_col.clone();
@@ -221,7 +438,10 @@ pub fn build(
         let tracks_col = tracks_col.clone();
         let tracks_data = tracks_data.clone();
         let tracks_generation = tracks_generation.clone();
-        let picture = picture.clone();
+        let album_context = album_context.clone();
+        let selected_artist = selected_artist.clone();
+        let album_header = album_header.clone();
+        let header_cover = header_cover.clone();
         let client = client.clone();
         let on_logout = on_logout.clone();
         artists_col.list.connect_row_activated(move |_list, row| {
@@ -231,15 +451,21 @@ pub fn build(
                 None => return,
             };
             let artist_id = artist.id.clone();
+            *selected_artist.borrow_mut() = artist.name.clone();
 
             clear_list(&albums_col.list);
+            albums_col.set_count(0);
             albums_data.borrow_mut().clear();
             clear_list(&tracks_col.list);
+            tracks_col.set_count(0);
             tracks_data.borrow_mut().clear();
-            picture.set_paintable(None::<&gtk::gdk::Texture>);
-            picture.set_visible(false);
-            albums_col.set_status(Some("Loading albums…"));
+            *album_context.borrow_mut() = None;
+            album_header.set_visible(false);
+            header_cover.set_paintable(None::<&gtk::gdk::Texture>);
+            header_cover.set_visible(false);
+            albums_col.set_status(Some("Looking up albums…"));
             tracks_col.set_status(Some("Select an album."));
+            tracks_col.set_title("Tracks");
 
             let gen = albums_generation.get().wrapping_add(1);
             albums_generation.set(gen);
@@ -259,16 +485,17 @@ pub fn build(
                     match result {
                         Ok(albums) => {
                             clear_list(&albums_col_ui.list);
+                            albums_col_ui.set_count(albums.len());
                             if albums.is_empty() {
-                                albums_col_ui.set_status(Some("No albums found for this artist."));
+                                albums_col_ui.set_status(Some("No albums for this artist."));
                             } else {
                                 albums_col_ui.set_status(None);
                                 for album in &albums {
-                                    let label = match album.production_year {
-                                        Some(year) => format!("{} ({})", album.name, year),
-                                        None => album.name.clone(),
-                                    };
-                                    albums_col_ui.list.append(&make_row(&label));
+                                    let secondary =
+                                        album.production_year.map(|year| year.to_string());
+                                    let row = make_row(&album.name, secondary.as_deref(), None);
+                                    row.set_widget_name(&album.id);
+                                    albums_col_ui.list.append(&row);
                                 }
                             }
                             *albums_data_ui.borrow_mut() = albums;
@@ -287,17 +514,25 @@ pub fn build(
         });
     }
 
-    // Album selected -> load tracks (and lazily load cover art).
+    // ----- album selected -> tracks, cover, and header -----
+
     {
         let albums_data = albums_data.clone();
         let tracks_col = tracks_col.clone();
         let tracks_data = tracks_data.clone();
         let tracks_generation = tracks_generation.clone();
-        let picture = picture.clone();
+        let album_context = album_context.clone();
+        let selected_artist = selected_artist.clone();
+        let album_header = album_header.clone();
+        let header_cover = header_cover.clone();
+        let album_title = album_title.clone();
+        let album_meta = album_meta.clone();
+        let play_album = play_album.clone();
+        let queue_album = queue_album.clone();
         let client = client.clone();
         let on_logout = on_logout.clone();
-        let art_cache = art_cache.clone();
-        let art_order = art_order.clone();
+        let art = art.clone();
+        let controller_snapshot = controller.clone();
         albums_col.list.connect_row_activated(move |_list, row| {
             let index = row.index() as usize;
             let album = match albums_data.borrow().get(index) {
@@ -305,70 +540,60 @@ pub fn build(
                 None => return,
             };
             let album_id = album.id.clone();
+            let artist_name = selected_artist.borrow().clone();
+            let context = AlbumContext {
+                album_id: album_id.clone(),
+                album_name: album.name.clone(),
+                artist_name: artist_name.clone(),
+            };
+            *album_context.borrow_mut() = Some(context);
 
             let gen = tracks_generation.get().wrapping_add(1);
             tracks_generation.set(gen);
 
             clear_list(&tracks_col.list);
             tracks_data.borrow_mut().clear();
-            tracks_col.set_status(Some("Loading tracks…"));
+            tracks_col.set_count(0);
+            tracks_col.set_status(Some("Fetching the track list…"));
+            album_header.set_visible(true);
+            album_title.set_label(&album.name);
+            let year = album
+                .production_year
+                .map(|year| year.to_string())
+                .unwrap_or_default();
+            album_meta.set_label(&join_meta(&[artist_name.as_str(), year.as_str(), ""]));
+            play_album.set_sensitive(false);
+            queue_album.set_sensitive(false);
 
-            // Cover art: show the cached texture or fetch it in the background.
-            picture.set_paintable(None::<&gtk::gdk::Texture>);
-            picture.set_visible(false);
-            if let Some(texture) = art_cache.borrow().get(&album_id).cloned() {
-                picture.set_paintable(Some(&texture));
-                picture.set_visible(true);
+            play_album.set_sensitive(false);
+            header_cover.set_paintable(None::<&gtk::gdk::Texture>);
+            header_cover.set_visible(false);
+            if let Some(texture) = art.cached(&album_id, HEADER_ART_SIZE) {
+                header_cover.set_paintable(Some(&texture));
+                header_cover.set_visible(true);
             } else {
-                let client_task = client.clone();
-                let image_path = format!(
-                    "/Items/{}/Images/Primary?maxWidth=300&maxHeight=300&quality=90",
-                    album_id
-                );
-                let picture_ui = picture.clone();
-                let tracks_generation_ui = tracks_generation.clone();
-                let art_cache_ui = art_cache.clone();
-                let art_order_ui = art_order.clone();
-                let art_cache_label = album_id.clone();
-                spawn_task(
-                    async move { client_task.get_bytes(&image_path).await },
-                    move |result| {
-                        if tracks_generation_ui.get() != gen {
-                            return;
-                        }
-                        let bytes = match result {
-                            Ok(bytes) => bytes,
-                            Err(_) => return, // no artwork available; just skip it
-                        };
-                        let glib_bytes = glib::Bytes::from_owned(bytes);
-                        let texture = match gtk::gdk::Texture::from_bytes(&glib_bytes) {
-                            Ok(texture) => texture,
-                            Err(_) => return,
-                        };
-                        {
-                            let mut cache = art_cache_ui.borrow_mut();
-                            let mut order = art_order_ui.borrow_mut();
-                            if !cache.contains_key(&art_cache_label) {
-                                order.push_back(art_cache_label.clone());
-                                while order.len() > ART_CACHE_CAPACITY {
-                                    if let Some(oldest) = order.pop_front() {
-                                        cache.remove(&oldest);
-                                    }
-                                }
-                            }
-                            cache.insert(art_cache_label.clone(), texture.clone());
-                        }
-                        picture_ui.set_paintable(Some(&texture));
-                        picture_ui.set_visible(true);
-                    },
-                );
+                let cover_ui = header_cover.clone();
+                art.load(&client, &album_id, HEADER_ART_SIZE, move |texture| {
+                    if let Some(texture) = texture {
+                        cover_ui.set_paintable(Some(&texture));
+                        cover_ui.set_visible(true);
+                    }
+                });
             }
 
             let client_task = client.clone();
             let tracks_col_ui = tracks_col.clone();
             let tracks_data_ui = tracks_data.clone();
             let tracks_generation_ui = tracks_generation.clone();
+            let album_header_ui = album_header.clone();
+            let album_meta_ui = album_meta.clone();
+            let play_album_ui = play_album.clone();
+            let queue_album_ui = queue_album.clone();
             let on_logout_ui = on_logout.clone();
+            let album_name = album.name.clone();
+            let artist_for_meta = artist_name.clone();
+            let year_for_meta = year.clone();
+            let controller_for_rows = controller_snapshot.clone();
             spawn_task(
                 async move { api::get_tracks(&client_task, &album_id).await },
                 move |result| {
@@ -378,17 +603,39 @@ pub fn build(
                     match result {
                         Ok(tracks) => {
                             clear_list(&tracks_col_ui.list);
+                            tracks_col_ui.set_count(tracks.len());
+                            tracks_col_ui.set_title(&format!("Tracks · {album_name}"));
                             if tracks.is_empty() {
                                 tracks_col_ui.set_status(Some("No tracks in this album."));
                             } else {
                                 tracks_col_ui.set_status(None);
                                 for track in &tracks {
-                                    let text = match track.index_number {
-                                        Some(number) => format!("{}. {}", number, track.name),
-                                        None => track.name.clone(),
-                                    };
-                                    tracks_col_ui.list.append(&make_row(&text));
+                                    let number =
+                                        track.index_number.map(|number| number.to_string());
+                                    let duration = track.duration_secs().map(format_time);
+                                    let row = make_row(
+                                        &track.name,
+                                        duration.as_deref(),
+                                        number.as_deref(),
+                                    );
+                                    row.set_widget_name(&track.id);
+                                    tracks_col_ui.list.append(&row);
                                 }
+                                play_album_ui.set_sensitive(true);
+                                queue_album_ui.set_sensitive(true);
+                                let count = format!("{} tracks", tracks.len());
+                                album_meta_ui.set_label(&join_meta(&[
+                                    artist_for_meta.as_str(),
+                                    year_for_meta.as_str(),
+                                    count.as_str(),
+                                ]));
+                                let snapshot = controller_for_rows.snapshot();
+                                mark_now_playing(
+                                    &tracks_col_ui.list,
+                                    snapshot
+                                        .current_item()
+                                        .map(|item| item.track.track_id.as_str()),
+                                );
                             }
                             *tracks_data_ui.borrow_mut() = tracks;
                         }
@@ -397,6 +644,7 @@ pub fn build(
                                 on_logout_ui();
                                 return;
                             }
+                            album_header_ui.set_visible(false);
                             tracks_col_ui
                                 .set_status(Some(&format!("Could not load tracks: {err:#}")));
                         }
@@ -406,57 +654,198 @@ pub fn build(
         });
     }
 
-    // Track clicked -> replace the current track and play it.
+    // ----- album header actions -----
+
     {
+        let controller = controller.clone();
+        let album_context = album_context.clone();
         let tracks_data = tracks_data.clone();
-        let client = client.clone();
-        let player = player.clone();
-        let playback = playback.clone();
-        tracks_col.list.connect_row_activated(move |_list, row| {
-            let index = row.index() as usize;
-            let track = match tracks_data.borrow().get(index) {
-                Some(track) => track.clone(),
-                None => return,
-            };
-            let uri = client.stream_url(&track.id);
-            let token = client.token().unwrap_or_default().to_string();
-            match player.play(&uri, &token) {
-                Ok(()) => {
-                    let title = match &track.album {
-                        Some(album) if !album.is_empty() => {
-                            format!("{} — {}", track.name, album)
-                        }
-                        _ => track.name.clone(),
-                    };
-                    playback.set_track_title(&title);
-                }
-                Err(err) => {
-                    playback.set_error(&format!("Could not start playback: {err:#}"));
-                }
+        play_album.connect_clicked(move |_| {
+            let context = album_context.borrow().clone();
+            let tracks = tracks_data.borrow().clone();
+            if let (Some(context), false) = (context, tracks.is_empty()) {
+                controller.play_album(&context, &tracks, 0);
+            }
+        });
+    }
+    {
+        let controller = controller.clone();
+        let album_context = album_context.clone();
+        let tracks_data = tracks_data.clone();
+        queue_album.connect_clicked(move |_| {
+            let context = album_context.borrow().clone();
+            let tracks = tracks_data.borrow().clone();
+            if let (Some(context), false) = (context, tracks.is_empty()) {
+                controller.add_to_queue(&context, &tracks);
             }
         });
     }
 
-    // Layout: artists | albums | tracks, with the transport bar below.
-    albums_col.root.set_size_request(180, -1);
-    tracks_col.root.set_size_request(220, -1);
+    // ----- track activated -> queue the album from there -----
+
+    {
+        let tracks_data = tracks_data.clone();
+        let album_context = album_context.clone();
+        let controller = controller.clone();
+        tracks_col.list.connect_row_activated(move |_list, row| {
+            let index = row.index() as usize;
+            let context = album_context.borrow().clone();
+            let tracks = tracks_data.borrow().clone();
+            if tracks.get(index).is_none() {
+                return;
+            }
+            if let Some(context) = context {
+                controller.play_album(&context, &tracks, index);
+            }
+        });
+    }
+
+    // ----- right-click: play next / add to queue -----
+
+    {
+        let menu = Popover::new();
+        menu.add_css_class("jg-menu");
+        menu.set_has_arrow(false);
+        menu.set_parent(&tracks_col.list);
+        let menu_box = GtkBox::new(Orientation::Vertical, 2);
+        menu.set_child(Some(&menu_box));
+
+        let play_next = Button::with_label("Play next");
+        play_next.add_css_class("jg-menu-item");
+        let add_queue = Button::with_label("Add to queue");
+        add_queue.add_css_class("jg-menu-item");
+        menu_box.append(&play_next);
+        menu_box.append(&add_queue);
+
+        let target: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
+
+        {
+            let menu = menu.clone();
+            let target = target.clone();
+            let list = tracks_col.list.clone();
+            let gesture = GestureClick::new();
+            gesture.set_button(3);
+            {
+                let menu = menu.clone();
+                let target = target.clone();
+                let list = list.clone();
+                gesture.connect_pressed(move |_, _, x, y| {
+                    let Some(row) = list.row_at_y(y as i32) else {
+                        return;
+                    };
+                    let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
+                    menu.set_pointing_to(Some(&rect));
+                    *target.borrow_mut() = Some(row.index() as usize);
+                    menu.popup();
+                });
+            }
+            list.add_controller(gesture);
+        }
+
+        {
+            let controller = controller.clone();
+            let album_context = album_context.clone();
+            let tracks_data = tracks_data.clone();
+            let target = target.clone();
+            let menu = menu.clone();
+            play_next.connect_clicked(move |_| {
+                menu.popdown();
+                let Some(index) = *target.borrow() else {
+                    return;
+                };
+                let context = album_context.borrow().clone();
+                let tracks = tracks_data.borrow();
+                if let (Some(context), Some(track)) = (context, tracks.get(index)) {
+                    controller.play_next(&context, track);
+                }
+            });
+        }
+        {
+            let controller = controller.clone();
+            let album_context = album_context.clone();
+            let tracks_data = tracks_data.clone();
+            let target = target.clone();
+            let menu = menu.clone();
+            add_queue.connect_clicked(move |_| {
+                menu.popdown();
+                let Some(index) = *target.borrow() else {
+                    return;
+                };
+                let context = album_context.borrow().clone();
+                let tracks = tracks_data.borrow();
+                if let (Some(context), Some(track)) = (context, tracks.get(index)) {
+                    controller.add_to_queue(&context, std::slice::from_ref(track));
+                }
+            });
+        }
+    }
+
+    // ----- now-playing highlight -----
+
+    {
+        let tracks_col = tracks_col.clone();
+        bus.subscribe(move |snapshot: &PlaybackSnapshot| {
+            mark_now_playing(
+                &tracks_col.list,
+                snapshot
+                    .current_item()
+                    .map(|item| item.track.track_id.as_str()),
+            );
+        });
+    }
+
+    // ----- layout -----
+
+    albums_col.root.set_size_request(190, -1);
+    tracks_col.root.set_size_request(250, -1);
 
     let right_paned = Paned::new(Orientation::Horizontal);
+    right_paned.add_css_class("jg-paned");
     right_paned.set_start_child(Some(&albums_col.root));
     right_paned.set_end_child(Some(&tracks_col.root));
     right_paned.set_position(300);
     right_paned.set_wide_handle(false);
 
     let main_paned = Paned::new(Orientation::Horizontal);
+    main_paned.add_css_class("jg-paned");
     main_paned.set_start_child(Some(&artists_col.root));
     main_paned.set_end_child(Some(&right_paned));
-    main_paned.set_position(260);
+    main_paned.set_position(270);
     main_paned.set_wide_handle(false);
     main_paned.set_vexpand(true);
 
+    let content = GtkBox::new(Orientation::Vertical, 10);
+    content.add_css_class("jg-main");
+    content.append(&album_header);
+    content.append(&main_paned);
+
+    let overlay = Overlay::new();
+    overlay.set_child(Some(&content));
+    overlay.set_vexpand(true);
+    overlay.add_overlay(&queue.scrim);
+    overlay.add_overlay(&queue.revealer);
+
     let root = GtkBox::new(Orientation::Vertical, 0);
-    root.append(&main_paned);
-    root.append(&Separator::new(Orientation::Horizontal));
+    root.append(&overlay);
+    root.set_vexpand(true);
     root.append(&playback.root);
     root
+}
+
+fn join_meta(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .filter(|part| !part.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("  ·  ")
+}
+
+fn set_sigil(image: &Image, path: &std::path::Path) {
+    if path.is_file() {
+        image.set_from_file(Some(path));
+        image.set_visible(true);
+    } else {
+        image.set_visible(false);
+    }
 }

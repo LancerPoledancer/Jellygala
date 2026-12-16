@@ -1,73 +1,175 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
-use gtk::{Box as GtkBox, Button, Label, Orientation, Scale};
+use gtk::{Align, Box as GtkBox, Button, Label, Orientation, Picture, Scale};
 
-use crate::player::{Player, PlayerEvent};
+use crate::config;
+use crate::jellyfin::client::Client;
+use crate::playback_controller::{PlaybackController, PlaybackSnapshot};
+use crate::queue::RepeatMode;
+use crate::ui::art::ArtCache;
+use crate::ui::SnapshotBus;
 
-/// Transport bar shown at the bottom of the browse view.
-#[derive(Clone)]
+const ART_SIZE: u32 = 96;
+
+/// Two-row transport console at the bottom of the browse view.
 pub struct PlaybackBar {
     pub root: GtkBox,
     title: Label,
-    play_button: Button,
+    artist: Label,
+    cover: Picture,
+    play: Button,
+    shuffle: Button,
+    repeat: Button,
+    queue_count: Label,
+    seek: Scale,
+    time: Label,
+    volume: Scale,
+    mute: Button,
+    client: Client,
+    cover_album: RefCell<Option<String>>,
+    updating_volume: Rc<Cell<bool>>,
 }
 
 impl PlaybackBar {
-    pub fn new(player: Rc<Player>) -> Self {
-        let root = GtkBox::new(Orientation::Horizontal, 12);
-        root.set_margin_top(8);
-        root.set_margin_bottom(8);
-        root.set_margin_start(12);
-        root.set_margin_end(12);
+    pub fn new(
+        controller: Rc<PlaybackController>,
+        client: Client,
+        bus: &SnapshotBus,
+        art: &ArtCache,
+        on_queue: Rc<dyn Fn()>,
+    ) -> Rc<Self> {
+        let root = GtkBox::new(Orientation::Vertical, 6);
+        root.add_css_class("jg-transport");
+
+        // ----- first row: track, transport, volume, queue -----
+
+        let cover = Picture::new();
+        cover.set_content_fit(gtk::ContentFit::Cover);
+        cover.set_can_shrink(true);
+        cover.set_size_request(46, 46);
+        cover.set_valign(Align::Center);
+        cover.set_visible(false);
+        cover.add_css_class("jg-transport-cover");
 
         let title = Label::builder()
             .label("Nothing playing")
             .xalign(0.0)
-            .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
+        title.add_css_class("jg-transport-title");
 
-        let scale = Scale::with_range(Orientation::Horizontal, 0.0, 1.0, 1.0);
-        scale.set_draw_value(false);
-        scale.set_hexpand(true);
-        scale.set_sensitive(false);
-        scale.set_width_request(180);
-
-        let time_label = Label::builder()
-            .label("0:00 / 0:00")
-            .width_chars(11)
-            .xalign(1.0)
+        let artist = Label::builder()
+            .label("Choose a track from the archive")
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
+        artist.add_css_class("jg-transport-artist");
 
-        let play_button = Button::builder()
+        let text = GtkBox::new(Orientation::Vertical, 1);
+        text.set_hexpand(true);
+        text.set_valign(Align::Center);
+        text.append(&title);
+        text.append(&artist);
+
+        let shuffle = icon_button("media-playlist-shuffle-symbolic", "Shuffle");
+        let previous = icon_button("media-skip-backward-symbolic", "Previous");
+        let play = Button::builder()
             .icon_name("media-playback-start-symbolic")
             .tooltip_text("Play / Pause")
-            .sensitive(false)
             .build();
+        play.add_css_class("jg-play");
+        let next = icon_button("media-skip-forward-symbolic", "Next");
+        let repeat = icon_button("media-playlist-repeat-symbolic", "Repeat: off");
 
-        root.append(&title);
-        root.append(&scale);
-        root.append(&time_label);
-        root.append(&play_button);
+        let mute = icon_button("audio-volume-high-symbolic", "Mute");
+        let volume = Scale::with_range(Orientation::Horizontal, 0.0, 1.0, 0.01);
+        volume.set_draw_value(false);
+        volume.set_width_request(96);
+        volume.set_valign(Align::Center);
+        volume.add_css_class("jg-volume");
+
+        let queue_button = Button::builder()
+            .icon_name("view-list-symbolic")
+            .tooltip_text("Queue")
+            .build();
+        queue_button.add_css_class("jg-icon-btn");
+        let queue_count = Label::new(Some("0"));
+        queue_count.add_css_class("jg-count");
+        let queue_box = GtkBox::new(Orientation::Horizontal, 4);
+        queue_box.set_valign(Align::Center);
+        queue_box.append(&queue_button);
+        queue_box.append(&queue_count);
+
+        let row1 = GtkBox::new(Orientation::Horizontal, 8);
+        row1.append(&cover);
+        row1.append(&text);
+        row1.append(&shuffle);
+        row1.append(&previous);
+        row1.append(&play);
+        row1.append(&next);
+        row1.append(&repeat);
+        row1.append(&mute);
+        row1.append(&volume);
+        row1.append(&queue_box);
+
+        // ----- second row: elapsed time and seek rail -----
+
+        let time = Label::builder()
+            .label("0:00 / 0:00")
+            .width_chars(13)
+            .xalign(0.0)
+            .build();
+        time.add_css_class("jg-transport-time");
+
+        let seek = Scale::with_range(Orientation::Horizontal, 0.0, 1.0, 1.0);
+        seek.set_draw_value(false);
+        seek.set_hexpand(true);
+        seek.set_sensitive(false);
+        seek.add_css_class("jg-seek");
+
+        let row2 = GtkBox::new(Orientation::Horizontal, 10);
+        row2.append(&time);
+        row2.append(&seek);
+
+        root.append(&row1);
+        root.append(&row2);
 
         let seeking_until: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+        let updating_volume: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let volume_save: Rc<Cell<Option<glib::SourceId>>> = Rc::new(Cell::new(None));
+        let unmute_volume: Rc<Cell<f64>> = Rc::new(Cell::new(controller.volume().max(0.7)));
 
         {
-            let player = player.clone();
-            play_button.connect_clicked(move |_| {
-                player.toggle();
-            });
+            let controller = controller.clone();
+            play.connect_clicked(move |_| controller.toggle());
         }
+        {
+            let controller = controller.clone();
+            previous.connect_clicked(move |_| controller.previous());
+        }
+        {
+            let controller = controller.clone();
+            next.connect_clicked(move |_| controller.next());
+        }
+        {
+            let controller = controller.clone();
+            shuffle.connect_clicked(move |_| controller.toggle_shuffle());
+        }
+        {
+            let controller = controller.clone();
+            repeat.connect_clicked(move |_| controller.cycle_repeat());
+        }
+        queue_button.connect_clicked(move |_| on_queue());
 
         {
-            let player = player.clone();
+            let controller = controller.clone();
             let seeking_until = seeking_until.clone();
-            scale.connect_change_value(move |_scale, _scroll, value| {
+            seek.connect_change_value(move |_scale, _scroll, value| {
                 if value >= 0.0 {
-                    player.seek(value as u64);
+                    controller.seek(value as u64);
                 }
                 seeking_until.set(Some(Instant::now() + Duration::from_millis(800)));
                 glib::Propagation::Proceed
@@ -75,40 +177,100 @@ impl PlaybackBar {
         }
 
         {
-            let title_for_event = title.clone();
-            player.set_event_handler(move |event| {
-                if let PlayerEvent::Error(message) = event {
-                    eprintln!("playback error: {message}");
-                    title_for_event.set_label(&format!("Playback error: {message}"));
+            let controller = controller.clone();
+            let updating_volume = updating_volume.clone();
+            let volume_save = volume_save.clone();
+            let unmute_volume = unmute_volume.clone();
+            volume.connect_value_changed(move |scale| {
+                if updating_volume.get() {
+                    return;
+                }
+                let value = scale.value();
+                controller.set_volume(value);
+                if value > 0.001 {
+                    unmute_volume.set(value);
+                }
+                persist_volume(&volume_save, value);
+            });
+        }
+        {
+            let controller = controller.clone();
+            let volume = volume.clone();
+            let mute = mute.clone();
+            let unmute_volume = unmute_volume.clone();
+            let updating_volume = updating_volume.clone();
+            let volume_save = volume_save.clone();
+            mute.connect_clicked(move |_| {
+                let current = controller.volume();
+                let target = if current > 0.001 {
+                    unmute_volume.set(current);
+                    0.0
+                } else {
+                    unmute_volume.get().max(0.1)
+                };
+                controller.set_volume(target);
+                updating_volume.set(true);
+                volume.set_value(target);
+                updating_volume.set(false);
+                persist_volume(&volume_save, target);
+            });
+        }
+
+        let bar = Rc::new(Self {
+            root,
+            title,
+            artist,
+            cover,
+            play,
+            shuffle,
+            repeat,
+            queue_count,
+            seek,
+            time,
+            volume,
+            mute,
+            client,
+            cover_album: RefCell::new(None),
+            updating_volume,
+        });
+
+        bar.update(&controller.snapshot(), art);
+
+        {
+            let weak = Rc::downgrade(&bar);
+            let art = art.clone();
+            bus.subscribe(move |snapshot| {
+                if let Some(bar) = weak.upgrade() {
+                    bar.update(snapshot, &art);
                 }
             });
         }
 
-        let source_id: Rc<Cell<Option<glib::SourceId>>> = Rc::new(Cell::new(None));
+        // Position and play/pause state are polled; queue changes arrive on
+        // the snapshot bus.
         {
-            let player = player.clone();
-            let play_button = play_button.clone();
-            let scale = scale.clone();
-            let time_label = time_label.clone();
+            let controller = controller.clone();
+            let play = bar.play.clone();
+            let seek = bar.seek.clone();
+            let time = bar.time.clone();
             let seeking_until = seeking_until.clone();
-            let id = glib::timeout_add_local(Duration::from_millis(250), move || {
-                let playing = player.is_playing();
-                let icon = if playing {
+            glib::timeout_add_local(Duration::from_millis(250), move || {
+                let icon = if controller.is_playing() {
                     "media-playback-pause-symbolic"
                 } else {
                     "media-playback-start-symbolic"
                 };
-                if play_button.icon_name().as_deref() != Some(icon) {
-                    play_button.set_icon_name(icon);
+                if play.icon_name().as_deref() != Some(icon) {
+                    play.set_icon_name(icon);
                 }
 
-                let duration = player.duration_secs();
-                let position = player.position_secs();
-                let active = duration.is_some() || position.is_some();
+                let duration = controller.duration_secs();
+                let position = controller.position_secs();
+                let active = controller.has_track() && (duration.is_some() || position.is_some());
+                seek.set_sensitive(active);
 
-                scale.set_sensitive(active);
                 let max = duration.unwrap_or(1).max(1) as f64;
-                let adjustment = scale.adjustment();
+                let adjustment = seek.adjustment();
                 if (adjustment.upper() - max).abs() > f64::EPSILON {
                     adjustment.set_upper(max);
                 }
@@ -119,51 +281,126 @@ impl PlaybackBar {
                     .unwrap_or(false);
                 if active && !user_seeking {
                     let pos = position.unwrap_or(0) as f64;
-                    if (scale.value() - pos).abs() > 0.5 {
-                        scale.set_value(pos);
+                    if (seek.value() - pos).abs() > 0.5 {
+                        seek.set_value(pos);
                     }
                 }
 
                 let total = duration.unwrap_or(0);
-                let current = match position {
-                    Some(pos) if total > 0 => pos.min(total),
-                    Some(pos) => pos,
-                    None => 0,
-                };
-                time_label.set_label(&format!(
+                let current = position.map(|pos| pos.min(total)).unwrap_or(0);
+                time.set_label(&format!(
                     "{} / {}",
                     format_time(current),
                     format_time(total)
                 ));
                 glib::ControlFlow::Continue
             });
-            source_id.set(Some(id));
         }
 
-        {
-            let source_id = source_id.clone();
-            root.connect_unrealize(move |_| {
-                if let Some(id) = source_id.take() {
-                    id.remove();
+        bar
+    }
+
+    fn update(&self, snapshot: &PlaybackSnapshot, art: &ArtCache) {
+        match snapshot.current_item() {
+            Some(item) => {
+                self.title.set_label(&item.track.title);
+                self.artist
+                    .set_label(&format!("{} — {}", item.track.artist, item.track.album));
+                match &item.track.album_id {
+                    Some(album_id) => {
+                        let changed = self.cover_album.borrow().as_deref() != Some(album_id);
+                        if changed {
+                            *self.cover_album.borrow_mut() = Some(album_id.clone());
+                            self.cover.set_visible(false);
+                            let cover = self.cover.clone();
+                            art.load(&self.client, album_id, ART_SIZE, move |texture| {
+                                if let Some(texture) = texture {
+                                    cover.set_paintable(Some(&texture));
+                                    cover.set_visible(true);
+                                }
+                            });
+                        }
+                    }
+                    None => {
+                        *self.cover_album.borrow_mut() = None;
+                        self.cover.set_visible(false);
+                    }
                 }
-            });
+            }
+            None => {
+                self.title.set_label("Nothing playing");
+                self.artist.set_label("Choose a track from the archive");
+                *self.cover_album.borrow_mut() = None;
+                self.cover.set_visible(false);
+            }
         }
 
-        Self {
-            root,
-            title,
-            play_button,
+        if snapshot.shuffle {
+            self.shuffle.add_css_class("active");
+        } else {
+            self.shuffle.remove_css_class("active");
         }
-    }
 
-    pub fn set_track_title(&self, title: &str) {
-        self.title.set_label(title);
-        self.play_button.set_sensitive(true);
-    }
+        match snapshot.repeat {
+            RepeatMode::Off => {
+                self.repeat.set_icon_name("media-playlist-repeat-symbolic");
+                self.repeat.remove_css_class("active");
+            }
+            RepeatMode::All => {
+                self.repeat.set_icon_name("media-playlist-repeat-symbolic");
+                self.repeat.add_css_class("active");
+            }
+            RepeatMode::One => {
+                self.repeat
+                    .set_icon_name("media-playlist-repeat-song-symbolic");
+                self.repeat.add_css_class("active");
+            }
+        }
+        self.repeat.set_tooltip_text(Some(snapshot.repeat.label()));
 
-    pub fn set_error(&self, message: &str) {
-        self.title.set_label(message);
+        self.queue_count
+            .set_label(&snapshot.items.len().to_string());
+
+        if (self.volume.value() - snapshot.volume).abs() > 0.002 {
+            self.updating_volume.set(true);
+            self.volume.set_value(snapshot.volume);
+            self.updating_volume.set(false);
+        }
+        let muted = snapshot.volume <= 0.001;
+        let icon = if muted {
+            "audio-volume-muted-symbolic"
+        } else {
+            "audio-volume-high-symbolic"
+        };
+        if self.mute.icon_name().as_deref() != Some(icon) {
+            self.mute.set_icon_name(icon);
+        }
+        self.mute
+            .set_tooltip_text(Some(if muted { "Unmute" } else { "Mute" }));
     }
+}
+
+fn icon_button(icon: &str, tooltip: &str) -> Button {
+    let button = Button::builder()
+        .icon_name(icon)
+        .tooltip_text(tooltip)
+        .build();
+    button.add_css_class("jg-icon-btn");
+    button
+}
+
+fn persist_volume(slot: &Cell<Option<glib::SourceId>>, value: f64) {
+    if let Some(source) = slot.take() {
+        source.remove();
+    }
+    let source = glib::timeout_add_local_once(Duration::from_millis(500), move || {
+        let mut settings = config::load_settings();
+        settings.volume = value;
+        if let Err(err) = config::save_settings(&settings) {
+            eprintln!("warning: could not save the volume: {err:#}");
+        }
+    });
+    slot.set(Some(source));
 }
 
 fn format_time(seconds: u64) -> String {

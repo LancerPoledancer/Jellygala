@@ -1,0 +1,691 @@
+/*
+ * Jellygala base stylesheet.
+ *
+ * This file is the structural contract between the app and its skins:
+ * widget layout, spacing, semantic classes, accessibility, and neutral
+ * fallback colours. Skins (assets/skins/<id>/style.css) restyle the same
+ * classes; they should not need to change layout.
+ *
+ * Custom properties are defined on the window so every descendant, including
+ * the header bar, inherits them.
+ */
+
+window.jg-window {
+  --jg-bg: #0d1117;
+  --jg-panel: #161b23;
+  --jg-panel-raised: #1c222c;
+  --jg-sunken: #090c11;
+  --jg-line: #2b3340;
+  --jg-line-strong: #3d4757;
+  --jg-text: #eef1f6;
+  --jg-soft: #b6becc;
+  --jg-muted: #8c95a5;
+  --jg-accent: #8ab4ff;
+  --jg-accent-strong: #b3ccff;
+  --jg-accent-wash: rgba(138, 180, 255, 0.14);
+  --jg-accent-ink: #0b1220;
+  --jg-danger: #ff8d96;
+  --jg-success: #7ee2bb;
+  --jg-radius: 10px;
+  --jg-panel-radius: 16px;
+  --jg-panel-border: 12px;
+  --jg-blur: 0px;
+  --jg-shadow: none;
+  --jg-font-display: "Cantarell", "Noto Sans", sans-serif;
+  --jg-font-label: "Cantarell", "Noto Sans", sans-serif;
+  --jg-font-body: "Cantarell", "Noto Sans", sans-serif;
+  --jg-display-tracking: 0em;
+  --jg-label-spacing: 0.06em;
+  --jg-label-transform: uppercase;
+  --jg-frame: none;
+  --jg-frame-slice: 32;
+  --jg-frame-width: 12px;
+  --jg-row-radius: 8px;
+  --jg-panel-padding: 14px;
+
+  background-color: var(--jg-bg);
+  color: var(--jg-text);
+  font-family: var(--jg-font-body);
+  font-size: 14px;
+}
+
+window.jg-window.jg-theme-light {
+  --jg-bg: #f1f3f7;
+  --jg-panel: #ffffff;
+  --jg-panel-raised: #f6f8fb;
+  --jg-sunken: #e7ebf2;
+  --jg-line: #d5dbe5;
+  --jg-line-strong: #b6bfcd;
+  --jg-text: #151b24;
+  --jg-soft: #3f4959;
+  --jg-muted: #5f6b7d;
+  --jg-accent: #2f6bd8;
+  --jg-accent-strong: #1c4fae;
+  --jg-accent-wash: rgba(47, 107, 216, 0.12);
+  --jg-accent-ink: #ffffff;
+  --jg-danger: #b02a37;
+  --jg-success: #1f7a5c;
+}
+
+/* ---------- Shell ---------- */
+
+.jg-app {
+  background-color: transparent;
+}
+
+.jg-bg {
+  background-color: transparent;
+}
+
+headerbar.jg-header {
+  min-height: 48px;
+  padding: 0 10px;
+  background-color: var(--jg-bg);
+  background-image: none;
+  border: none;
+  border-bottom: 1px solid var(--jg-line);
+  box-shadow: none;
+  color: var(--jg-text);
+}
+
+headerbar.jg-header windowcontrols button {
+  border-radius: 999px;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.jg-brand {
+  padding: 2px 4px;
+}
+
+.jg-sigil {
+  -gtk-icon-size: 26px;
+  opacity: 0.9;
+}
+
+.jg-wordmark {
+  font-family: var(--jg-font-display);
+  font-size: 17px;
+  letter-spacing: var(--jg-display-tracking);
+  color: var(--jg-text);
+}
+
+.jg-tagline {
+  font-family: var(--jg-font-label);
+  font-size: 9px;
+  letter-spacing: var(--jg-label-spacing);
+  text-transform: var(--jg-label-transform);
+  color: var(--jg-muted);
+}
+
+.jg-header-user {
+  font-family: var(--jg-font-label);
+  font-size: 11px;
+  letter-spacing: var(--jg-label-spacing);
+  text-transform: var(--jg-label-transform);
+  color: var(--jg-muted);
+  padding: 0 6px;
+}
+
+/* ---------- Banners ---------- */
+
+.jg-banner {
+  margin: 8px 14px 0;
+  padding: 8px 12px;
+  border-radius: var(--jg-radius);
+  background-color: var(--jg-panel-raised);
+  border: 1px solid var(--jg-line-strong);
+  color: var(--jg-text);
+}
+
+.jg-banner.jg-banner-error {
+  border-color: var(--jg-danger);
+  color: var(--jg-danger);
+}
+
+.jg-banner-text {
+  font-size: 12px;
+}
+
+/* ---------- Browse ---------- */
+
+.jg-main {
+  padding: 14px;
+}
+
+.jg-panel {
+  background-color: var(--jg-panel);
+  border: var(--jg-panel-border) solid transparent;
+  border-radius: var(--jg-panel-radius);
+  border-image-source: var(--jg-frame);
+  border-image-slice: var(--jg-frame-slice);
+  border-image-width: var(--jg-frame-width);
+  border-image-repeat: stretch;
+  box-shadow: var(--jg-shadow);
+}
+
+.jg-panel-header {
+  padding: 2px 4px 0 4px;
+}
+
+.jg-panel-title {
+  font-family: var(--jg-font-label);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: var(--jg-label-spacing);
+  text-transform: var(--jg-label-transform);
+  color: var(--jg-soft);
+}
+
+.jg-count {
+  font-family: var(--jg-font-label);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--jg-muted);
+  background-color: var(--jg-sunken);
+  border-radius: 6px;
+  padding: 1px 7px;
+}
+
+.jg-rule {
+  margin: 6px 4px;
+  min-height: 1px;
+  background-color: var(--jg-line);
+}
+
+.jg-panel-body {
+  padding: 2px 0 0 0;
+}
+
+scrolledwindow.jg-panel-body {
+  background: transparent;
+}
+
+.jg-list {
+  background: transparent;
+}
+
+.jg-list > row.jg-row {
+  padding: 0;
+  margin: 1px 2px;
+  border-radius: var(--jg-row-radius);
+  background-color: transparent;
+  transition: background-color 140ms ease-out;
+}
+
+.jg-list > row.jg-row:hover {
+  background-color: var(--jg-accent-wash);
+}
+
+.jg-list > row.jg-row:selected {
+  background-color: var(--jg-accent-wash);
+}
+
+.jg-list > row.jg-row.jg-now-playing {
+  background-color: var(--jg-accent-wash);
+}
+
+.jg-row-box {
+  padding: 6px 8px 6px 6px;
+}
+
+.jg-row-title {
+  font-size: 13px;
+  color: var(--jg-text);
+}
+
+.jg-row-sub {
+  font-size: 11px;
+  color: var(--jg-muted);
+}
+
+.jg-row-index {
+  font-family: var(--jg-font-display);
+  font-size: 12px;
+  color: var(--jg-muted);
+  min-width: 22px;
+}
+
+.jg-row-marker {
+  min-width: 3px;
+  min-height: 16px;
+  border-radius: 2px;
+  background-color: transparent;
+}
+
+.jg-now-playing .jg-row-marker {
+  background-color: var(--jg-accent);
+}
+
+.jg-now-playing .jg-row-title {
+  color: var(--jg-accent-strong);
+}
+
+.jg-album-header {
+  padding: 2px 4px 6px 4px;
+}
+
+.jg-cover {
+  border-radius: var(--jg-radius);
+  background-color: var(--jg-sunken);
+  border: 1px solid var(--jg-line);
+  box-shadow: var(--jg-shadow);
+}
+
+.jg-album-title {
+  font-family: var(--jg-font-display);
+  font-size: 22px;
+  letter-spacing: var(--jg-display-tracking);
+  color: var(--jg-text);
+}
+
+.jg-album-meta {
+  font-family: var(--jg-font-label);
+  font-size: 10px;
+  letter-spacing: var(--jg-label-spacing);
+  text-transform: var(--jg-label-transform);
+  color: var(--jg-muted);
+}
+
+/* ---------- Buttons ---------- */
+
+button.jg-btn {
+  min-height: 30px;
+  padding: 3px 14px;
+  border-radius: var(--jg-radius);
+  border: 1px solid var(--jg-line-strong);
+  background-color: transparent;
+  background-image: none;
+  color: var(--jg-text);
+  font-family: var(--jg-font-label);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: var(--jg-label-spacing);
+  text-transform: var(--jg-label-transform);
+  box-shadow: none;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+
+button.jg-btn:hover {
+  background-color: var(--jg-accent-wash);
+  border-color: var(--jg-accent);
+}
+
+button.jg-btn:active {
+  background-color: var(--jg-accent-wash);
+}
+
+button.jg-btn:focus-visible {
+  outline: 2px solid var(--jg-accent);
+  outline-offset: 1px;
+}
+
+button.jg-btn.jg-btn-primary {
+  background-color: var(--jg-accent);
+  border-color: var(--jg-accent);
+  color: var(--jg-accent-ink);
+}
+
+button.jg-btn.jg-btn-primary:hover {
+  background-color: var(--jg-accent-strong);
+  border-color: var(--jg-accent-strong);
+}
+
+button.jg-icon-btn {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 4px;
+  border-radius: var(--jg-radius);
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  color: var(--jg-soft);
+  box-shadow: none;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+
+button.jg-icon-btn:hover {
+  background-color: var(--jg-accent-wash);
+  color: var(--jg-text);
+}
+
+button.jg-icon-btn.active {
+  color: var(--jg-accent);
+  border-color: var(--jg-accent);
+  background-color: var(--jg-accent-wash);
+}
+
+button.jg-icon-btn:disabled {
+  opacity: 0.4;
+}
+
+button.jg-play {
+  min-width: 42px;
+  min-height: 42px;
+  border-radius: 999px;
+  border: 1px solid var(--jg-accent);
+  background-color: var(--jg-accent);
+  color: var(--jg-accent-ink);
+}
+
+button.jg-play:hover {
+  background-color: var(--jg-accent-strong);
+}
+
+button.jg-link {
+  padding: 0;
+  min-height: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--jg-accent);
+  font-size: 12px;
+}
+
+.jg-seek scale,
+.jg-volume scale {
+  background: transparent;
+  padding: 0;
+  min-height: 18px;
+}
+
+.jg-seek scale trough,
+.jg-volume scale trough {
+  min-height: 4px;
+  border-radius: 2px;
+  background-color: var(--jg-sunken);
+  border: none;
+}
+
+.jg-seek scale highlight,
+.jg-volume scale highlight {
+  min-height: 4px;
+  border-radius: 2px;
+  background-color: var(--jg-accent);
+}
+
+.jg-seek scale slider,
+.jg-volume scale slider {
+  min-width: 10px;
+  min-height: 10px;
+  margin: -4px;
+  border-radius: 2px;
+  background-color: var(--jg-accent);
+  border: none;
+  box-shadow: none;
+}
+
+.jg-volume scale slider {
+  border-radius: 999px;
+  background-color: var(--jg-text);
+}
+
+/* ---------- Transport ---------- */
+
+.jg-transport {
+  background-color: var(--jg-panel);
+  border-top: 1px solid var(--jg-line);
+  padding: 8px 14px 10px 14px;
+}
+
+.jg-transport-title {
+  font-family: var(--jg-font-display);
+  font-size: 16px;
+  letter-spacing: var(--jg-display-tracking);
+  color: var(--jg-text);
+}
+
+.jg-transport-artist {
+  font-family: var(--jg-font-label);
+  font-size: 10px;
+  letter-spacing: var(--jg-label-spacing);
+  text-transform: var(--jg-label-transform);
+  color: var(--jg-muted);
+}
+
+.jg-transport-time {
+  font-family: var(--jg-font-label);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--jg-muted);
+}
+
+/* ---------- Queue ---------- */
+
+.jg-scrim {
+  background-color: rgba(0, 0, 0, 0.42);
+}
+
+.jg-queue-panel {
+  background-color: var(--jg-panel);
+  border-left: 1px solid var(--jg-line-strong);
+  box-shadow: var(--jg-shadow);
+}
+
+.jg-queue-header {
+  padding: 14px 14px 8px 14px;
+}
+
+.jg-queue-heading {
+  font-family: var(--jg-font-display);
+  font-size: 20px;
+  letter-spacing: var(--jg-display-tracking);
+  color: var(--jg-text);
+}
+
+.jg-queue-list {
+  background: transparent;
+}
+
+.jg-queue-row {
+  padding: 0;
+  border-radius: var(--jg-row-radius);
+  background-color: transparent;
+}
+
+.jg-queue-row:hover {
+  background-color: var(--jg-accent-wash);
+}
+
+.jg-queue-row.jg-now-playing {
+  background-color: var(--jg-accent-wash);
+}
+
+.jg-queue-number {
+  font-family: var(--jg-font-display);
+  font-size: 12px;
+  color: var(--jg-muted);
+  min-width: 20px;
+}
+
+.jg-queue-row.jg-now-playing .jg-queue-number {
+  color: var(--jg-accent);
+}
+
+.jg-queue-title {
+  font-size: 13px;
+  color: var(--jg-text);
+}
+
+.jg-queue-artist {
+  font-size: 11px;
+  color: var(--jg-muted);
+}
+
+button.jg-queue-remove {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--jg-muted);
+  font-size: 14px;
+}
+
+button.jg-queue-remove:hover {
+  background-color: var(--jg-accent-wash);
+  color: var(--jg-danger);
+}
+
+.jg-queue-footer {
+  padding: 8px 14px 14px 14px;
+}
+
+/* ---------- Popovers and menus ---------- */
+
+popover.jg-menu {
+  background-color: var(--jg-panel-raised);
+  border: 1px solid var(--jg-line-strong);
+  border-radius: var(--jg-radius);
+  box-shadow: var(--jg-shadow);
+  padding: 6px;
+}
+
+popover.jg-menu contents {
+  background: transparent;
+  padding: 0;
+}
+
+popover.jg-menu button.jg-menu-item {
+  min-height: 28px;
+  padding: 2px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--jg-text);
+  font-size: 12px;
+}
+
+popover.jg-menu button.jg-menu-item:hover {
+  background-color: var(--jg-accent-wash);
+}
+
+popover.jg-menu label.jg-menu-heading {
+  font-family: var(--jg-font-label);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: var(--jg-label-spacing);
+  text-transform: var(--jg-label-transform);
+  color: var(--jg-muted);
+  padding: 4px 10px 2px 10px;
+}
+
+popover.jg-menu checkbutton.jg-menu-check {
+  min-height: 26px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  color: var(--jg-text);
+  font-size: 12px;
+}
+
+popover.jg-menu checkbutton.jg-menu-check:hover {
+  background-color: var(--jg-accent-wash);
+}
+
+/* ---------- Login ---------- */
+
+.jg-login {
+  padding: 32px;
+}
+
+.jg-card {
+  background-color: var(--jg-panel);
+  border: 14px solid transparent;
+  border-radius: var(--jg-panel-radius);
+  border-image-source: var(--jg-frame);
+  border-image-slice: var(--jg-frame-slice);
+  border-image-width: var(--jg-frame-width);
+  border-image-repeat: stretch;
+  box-shadow: var(--jg-shadow);
+  padding: 22px 26px 24px 26px;
+}
+
+.jg-login-sigil {
+  -gtk-icon-size: 54px;
+  opacity: 0.92;
+}
+
+.jg-login-title {
+  font-family: var(--jg-font-display);
+  font-size: 34px;
+  letter-spacing: var(--jg-display-tracking);
+  color: var(--jg-text);
+}
+
+.jg-login-sub {
+  font-family: var(--jg-font-label);
+  font-size: 10px;
+  letter-spacing: var(--jg-label-spacing);
+  text-transform: var(--jg-label-transform);
+  color: var(--jg-muted);
+}
+
+.jg-field {
+  min-height: 34px;
+  padding: 2px 10px;
+  border-radius: var(--jg-radius);
+  border: 1px solid var(--jg-line-strong);
+  background-color: var(--jg-sunken);
+  background-image: none;
+  color: var(--jg-text);
+  box-shadow: none;
+  transition: border-color 140ms ease-out;
+}
+
+.jg-field:focus-within,
+.jg-field:focus {
+  border-color: var(--jg-accent);
+  box-shadow: none;
+}
+
+.jg-field text {
+  background: transparent;
+  color: var(--jg-text);
+}
+
+.jg-status {
+  font-size: 12px;
+  color: var(--jg-danger);
+}
+
+.jg-status.jg-status-info {
+  color: var(--jg-muted);
+}
+
+/* ---------- Misc ---------- */
+
+.jg-empty {
+  padding: 18px 10px;
+  color: var(--jg-muted);
+  font-size: 12px;
+}
+
+.jg-dim {
+  color: var(--jg-muted);
+}
+
+.jg-sep {
+  min-width: 1px;
+  min-height: 20px;
+  background-color: var(--jg-line);
+}
+
+.jg-art {
+  border-radius: 6px;
+  background-color: var(--jg-sunken);
+  border: 1px solid var(--jg-line);
+}
+
+separator.jg-divider {
+  background-color: var(--jg-line);
+  min-height: 1px;
+}
+
+paned.jg-paned > separator {
+  background-color: transparent;
+  min-width: 10px;
+}

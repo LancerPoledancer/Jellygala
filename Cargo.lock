@@ -823,6 +823,7 @@ dependencies = [
  "glib",
  "gstreamer",
  "gtk4",
+ "pango",
  "reqwest",
  "serde",
  "serde_json",

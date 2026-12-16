@@ -1,74 +1,217 @@
+mod assets;
 mod config;
 mod jellyfin;
+mod playback_controller;
 mod player;
+mod queue;
+mod skin;
 #[cfg(test)]
 mod tests;
+mod theme;
 mod ui;
 
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{Application, ApplicationWindow};
+use gtk::{
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, Label, Orientation, Overlay,
+};
 
 use crate::config::Session;
 use crate::player::Player;
+use crate::skin::SkinManager;
+use crate::ui::background::Background;
+use crate::ui::Notice;
 use crate::ui::{browse, login};
 
-fn show_login(window: &ApplicationWindow, message: Option<String>, player: Rc<Player>) {
-    window.set_titlebar(None::<&gtk::Widget>);
-    let window_for_browse = window.clone();
-    let player_for_browse = player.clone();
-    let page = login::build(message, move |session| {
-        show_browse(&window_for_browse, session, player_for_browse.clone());
-    });
-    window.set_child(Some(&page));
+struct Shell {
+    window: ApplicationWindow,
+    page: GtkBox,
+    player: Rc<Player>,
+    manager: Rc<SkinManager>,
+    notice: Notice,
 }
 
-fn show_browse(window: &ApplicationWindow, session: Session, player: Rc<Player>) {
-    let window_for_logout = window.clone();
-    let player_for_logout = player.clone();
-    let on_logout: Rc<dyn Fn()> = Rc::new(move || {
-        player_for_logout.stop();
-        config::clear_session();
-        show_login(
-            &window_for_logout,
-            Some("Please log in again.".to_string()),
-            player_for_logout.clone(),
+impl Shell {
+    fn set_page(&self, widget: &impl IsA<gtk::Widget>) {
+        while let Some(child) = self.page.first_child() {
+            self.page.remove(&child);
+        }
+        self.page.append(widget);
+    }
+
+    fn show_login(self: &Rc<Self>, message: Option<String>) {
+        self.window.set_titlebar(None::<&gtk::Widget>);
+        let weak = Rc::downgrade(self);
+        let page = login::build(message, &self.manager, move |session| {
+            if let Some(shell) = weak.upgrade() {
+                shell.show_browse(session);
+            }
+        });
+        self.set_page(&page);
+    }
+
+    fn show_browse(self: &Rc<Self>, session: Session) {
+        let weak = Rc::downgrade(self);
+        let player = self.player.clone();
+        let on_logout: Rc<dyn Fn()> = Rc::new(move || {
+            player.stop();
+            config::clear_session();
+            if let Some(shell) = weak.upgrade() {
+                shell.show_login(Some(
+                    "The archive is sealed. Present your credentials again.".to_string(),
+                ));
+            }
+        });
+        let root = browse::build(
+            &self.window,
+            session,
+            self.player.clone(),
+            &self.manager,
+            self.notice.clone(),
+            on_logout,
         );
-    });
-    let root = browse::build(window, session, player, on_logout);
-    window.set_child(Some(&root));
+        self.set_page(&root);
+    }
+}
+
+fn error_window(window: &ApplicationWindow, message: &str) {
+    let label = Label::builder()
+        .label(message)
+        .wrap(true)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .margin_top(24)
+        .margin_bottom(24)
+        .margin_start(24)
+        .margin_end(24)
+        .build();
+    label.add_css_class("jg-empty");
+    window.set_child(Some(&label));
+}
+
+fn build_banner() -> (GtkBox, Label) {
+    let banner = GtkBox::new(Orientation::Horizontal, 8);
+    banner.add_css_class("jg-banner");
+    banner.add_css_class("jg-banner-error");
+    banner.set_visible(false);
+
+    let text = Label::builder()
+        .label("")
+        .xalign(0.0)
+        .hexpand(true)
+        .wrap(true)
+        .build();
+    text.add_css_class("jg-banner-text");
+
+    let close = Button::builder()
+        .icon_name("window-close-symbolic")
+        .tooltip_text("Dismiss")
+        .build();
+    close.add_css_class("jg-icon-btn");
+    {
+        let banner = banner.clone();
+        close.connect_clicked(move |_| banner.set_visible(false));
+    }
+
+    banner.append(&text);
+    banner.append(&close);
+    (banner, text)
 }
 
 fn activate(app: &Application) {
     let window = ApplicationWindow::builder()
         .application(app)
         .title("Jellygala")
-        .default_width(1100)
-        .default_height(700)
+        .default_width(1160)
+        .default_height(740)
         .build();
+    window.add_css_class("jg-window");
 
     let player = match Player::new() {
         Ok(player) => Rc::new(player),
         Err(err) => {
-            let label = gtk::Label::builder()
-                .label(format!("Could not initialize audio playback: {err:#}"))
-                .wrap(true)
-                .margin_top(24)
-                .margin_bottom(24)
-                .margin_start(24)
-                .margin_end(24)
-                .build();
-            window.set_child(Some(&label));
+            error_window(
+                &window,
+                &format!("Could not initialize audio playback: {err:#}"),
+            );
+            window.present();
+            return;
+        }
+    };
+    let settings = config::load_settings();
+    player.set_volume(settings.volume);
+
+    let builtin_root = match assets::prepare() {
+        Ok(root) => root,
+        Err(err) => {
+            error_window(&window, &format!("Could not stage the interface: {err:#}"));
+            window.present();
+            return;
+        }
+    };
+    let manager = match SkinManager::new(&window, builtin_root) {
+        Ok(manager) => manager,
+        Err(err) => {
+            error_window(&window, &format!("Could not load the skins: {err:#}"));
             window.present();
             return;
         }
     };
 
+    let background = Rc::new(Background::new());
+    background.set_style(manager.state().background);
+    {
+        let background = background.clone();
+        manager.add_listener(move |state| background.set_style(state.background));
+    }
+
+    let (banner, banner_text) = build_banner();
+    let notice: Notice = {
+        let banner = banner.clone();
+        Rc::new(move |message| match message {
+            Some(message) => {
+                banner_text.set_label(message);
+                banner.set_visible(true);
+            }
+            None => banner.set_visible(false),
+        })
+    };
+    {
+        let notice = notice.clone();
+        manager.set_on_notice(move |message| notice(message));
+    }
+
+    let page = GtkBox::new(Orientation::Vertical, 0);
+    page.set_hexpand(true);
+    page.set_vexpand(true);
+
+    let column = GtkBox::new(Orientation::Vertical, 0);
+    column.set_hexpand(true);
+    column.set_vexpand(true);
+    column.add_css_class("jg-app");
+    column.append(&banner);
+    column.append(&page);
+
+    let overlay = Overlay::new();
+    overlay.set_hexpand(true);
+    overlay.set_vexpand(true);
+    overlay.set_child(Some(&background.widget));
+    overlay.add_overlay(&column);
+    window.set_child(Some(&overlay));
+
+    let shell = Rc::new(Shell {
+        window: window.clone(),
+        page: page.clone(),
+        player: player.clone(),
+        manager: manager.clone(),
+        notice,
+    });
+
     if let Some(session) = config::load_session() {
-        show_browse(&window, session, player);
+        shell.show_browse(session);
     } else {
-        show_login(&window, None, player);
+        shell.show_login(None);
     }
 
     window.present();
