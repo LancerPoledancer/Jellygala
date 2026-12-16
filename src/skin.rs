@@ -532,12 +532,21 @@ impl SkinManager {
                 return;
             }
             settings.theme = mode;
-            if let Err(err) = config::save_settings(&settings) {
-                eprintln!("warning: could not save settings: {err:#}");
-            }
         }
+        self.remember(|settings| settings.theme = mode);
         self.refresh_theme();
         self.emit();
+    }
+
+    /// Persists the in-memory settings after merging them with the file on
+    /// disk, so a writer cannot clobber fields owned elsewhere (e.g. the
+    /// startup-cached copy reverting a volume change). The in-memory copy is
+    /// then re-synced with the stored contents.
+    fn remember(&self, apply: impl FnOnce(&mut Settings)) {
+        match config::update_settings(apply) {
+            Ok(stored) => *self.settings.borrow_mut() = stored,
+            Err(err) => eprintln!("warning: could not save settings: {err:#}"),
+        }
     }
 
     /// Re-reads the active skin, its manifest, and `custom.css` from disk.
@@ -688,11 +697,7 @@ impl SkinManager {
         theme::apply_window_classes(&self.window, resolved, &id);
 
         if persist {
-            let mut settings = self.settings.borrow_mut();
-            settings.skin = id;
-            if let Err(err) = config::save_settings(&settings) {
-                eprintln!("warning: could not save settings: {err:#}");
-            }
+            self.remember(|settings| settings.skin = id);
         }
 
         self.notify(None);

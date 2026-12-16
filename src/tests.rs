@@ -244,7 +244,7 @@ fn mock_handler(request: &Request) -> (u16, &'static str, Vec<u8>) {
         ("POST", "/Users/AuthenticateByName") => {
             let body = String::from_utf8_lossy(&request.body);
             let authorized = request
-                .header("x-emby-authorization")
+                .header("authorization")
                 .map(|value| value.starts_with("MediaBrowser Client=\"Jellygala\""))
                 .unwrap_or(false);
             if authorized
@@ -339,6 +339,37 @@ fn auth_login_success_and_failure() {
     assert_eq!(format!("{error:#}"), "Enter a valid server URL.");
 }
 
+/// End-to-end login against a live Jellyfin server. Credentials are never
+/// hardcoded: set `JELLYGALA_LIVE_SERVER` (defaults to
+/// http://localhost:8096), `JELLYGALA_LIVE_USER` and
+/// `JELLYGALA_LIVE_PASSWORD`, then run:
+///
+/// ```text
+/// JELLYGALA_LIVE_USER=… JELLYGALA_LIVE_PASSWORD=… \
+///   cargo test live_login -- --ignored
+/// ```
+#[test]
+#[ignore = "requires a live Jellyfin server (JELLYGALA_LIVE_* env vars)"]
+fn live_login_against_real_server() {
+    let server = std::env::var("JELLYGALA_LIVE_SERVER")
+        .unwrap_or_else(|_| "http://localhost:8096".to_string());
+    let username = std::env::var("JELLYGALA_LIVE_USER").expect("set JELLYGALA_LIVE_USER");
+    let password = std::env::var("JELLYGALA_LIVE_PASSWORD").expect("set JELLYGALA_LIVE_PASSWORD");
+
+    let error = block_on(auth::login(&server, &username, "definitely-wrong-password"))
+        .expect_err("a wrong password must be rejected");
+    assert!(
+        format!("{error:#}").contains("Incorrect username or password"),
+        "unexpected error for wrong password: {error:#}"
+    );
+
+    let session = block_on(auth::login(&server, &username, &password))
+        .expect("correct credentials should log in");
+    assert!(!session.access_token.is_empty(), "session should carry a token");
+    assert!(!session.user_id.is_empty(), "session should carry a user id");
+    assert_eq!(session.username, username);
+}
+
 #[test]
 fn album_art_bytes_decode_to_a_texture() {
     let bytes = glib::Bytes::from_owned(PNG_1X1.to_vec());
@@ -397,6 +428,17 @@ fn browse_endpoints_and_token_auth() {
         .find(|request| request.path() == "/Artists")
         .expect("artists request");
     assert_eq!(artists_request.header("x-emby-token"), Some(TEST_TOKEN));
+    let authorization = artists_request
+        .header("authorization")
+        .expect("browse requests should send an authorization header");
+    assert!(
+        authorization.starts_with("MediaBrowser Client=\"Jellygala\""),
+        "browse requests should identify the client: {authorization}"
+    );
+    assert!(
+        authorization.contains("DeviceId=\"") && authorization.contains("Version=\""),
+        "authorization header should carry the device identity: {authorization}"
+    );
     assert_eq!(artists_request.query("UserId").as_deref(), Some("user-1"));
 
     let albums_request = requests
@@ -527,8 +569,8 @@ fn player_streams_with_auth_header_and_controls() {
 
     player.pause();
     assert!(!player.is_playing());
-    assert!(player.toggle(), "toggle should resume a paused track");
-    assert!(player.is_playing());
+    player.resume();
+    assert!(player.is_playing(), "resume should restart a paused track");
 
     // Audio sinks quantise the volume property, so compare loosely.
     player.set_volume(0.42);

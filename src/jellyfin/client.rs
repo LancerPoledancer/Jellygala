@@ -49,10 +49,11 @@ impl Client {
     pub fn new(base_url: &str, token: Option<&str>, user_id: Option<&str>) -> Result<Self> {
         let mut headers = HeaderMap::new();
         let auth_value = format!(
-            "MediaBrowser Client=\"{CLIENT_NAME}\", Device=\"Linux\", DeviceId=\"jellygala-linux\", Version=\"{CLIENT_VERSION}\""
+            "MediaBrowser Client=\"{CLIENT_NAME}\", Device=\"Linux\", DeviceId=\"{}\", Version=\"{CLIENT_VERSION}\"",
+            crate::config::device_id()?
         );
         headers.insert(
-            HeaderName::from_static("x-emby-authorization"),
+            HeaderName::from_static("authorization"),
             HeaderValue::from_str(&auth_value).context("building authorization header")?,
         );
         headers.insert(

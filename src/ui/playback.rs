@@ -341,20 +341,15 @@ impl PlaybackBar {
             self.shuffle.remove_css_class("active");
         }
 
-        match snapshot.repeat {
-            RepeatMode::Off => {
-                self.repeat.set_icon_name("media-playlist-repeat-symbolic");
-                self.repeat.remove_css_class("active");
-            }
-            RepeatMode::All => {
-                self.repeat.set_icon_name("media-playlist-repeat-symbolic");
-                self.repeat.add_css_class("active");
-            }
-            RepeatMode::One => {
-                self.repeat
-                    .set_icon_name("media-playlist-repeat-song-symbolic");
-                self.repeat.add_css_class("active");
-            }
+        let repeat_icon = match snapshot.repeat {
+            RepeatMode::One => "media-playlist-repeat-song-symbolic",
+            _ => "media-playlist-repeat-symbolic",
+        };
+        self.repeat.set_icon_name(repeat_icon);
+        if snapshot.repeat.is_active() {
+            self.repeat.add_css_class("active");
+        } else {
+            self.repeat.remove_css_class("active");
         }
         self.repeat.set_tooltip_text(Some(snapshot.repeat.label()));
 

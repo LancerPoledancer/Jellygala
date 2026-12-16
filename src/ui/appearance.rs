@@ -24,7 +24,6 @@ impl AppearanceMenu {
             .tooltip_text("Appearance")
             .build();
         button.add_css_class("jg-icon-btn");
-        button.add_css_class("jg-menu-button");
 
         let content = GtkBox::new(Orientation::Vertical, 2);
         let popover = Popover::new();

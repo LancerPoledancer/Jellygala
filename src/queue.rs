@@ -49,6 +49,11 @@ impl RepeatMode {
             Self::One => "Repeat: one",
         }
     }
+
+    /// Whether any repetition is enabled (all or one).
+    pub fn is_active(self) -> bool {
+        !matches!(self, Self::Off)
+    }
 }
 
 /// What the controller should do when the current track reaches its end.

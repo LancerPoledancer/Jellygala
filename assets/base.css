@@ -444,6 +444,11 @@ button.jg-link {
   color: var(--jg-muted);
 }
 
+.jg-transport-cover {
+  border-radius: var(--jg-radius);
+  border: 1px solid var(--jg-line);
+}
+
 .jg-transport-time {
   font-family: var(--jg-font-label);
   font-size: 10px;

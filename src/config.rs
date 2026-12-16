@@ -2,6 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -110,6 +111,76 @@ fn settings_path() -> PathBuf {
     config_dir().join("settings.toml")
 }
 
+/// A stable identifier for this installation, sent to the server as the
+/// DeviceId. Prefers `/etc/machine-id` so the device looks consistent to the
+/// server; otherwise generates a random UUID once and persists it under the
+/// config dir.
+pub fn device_id() -> Result<String> {
+    static DEVICE_ID: OnceLock<String> = OnceLock::new();
+
+    let id = DEVICE_ID.get_or_init(|| {
+        // A previously persisted random id wins over generating a new one.
+        if let Ok(saved) = fs::read_to_string(config_dir().join("device-id")) {
+            let trimmed = saved.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        // Prefer the machine ID when present; it is stable across boots.
+        if let Ok(machine_id) = fs::read_to_string("/etc/machine-id") {
+            let trimmed = machine_id.trim();
+            if !trimmed.is_empty() {
+                return format!("jellygala-{trimmed}");
+            }
+        }
+        // Fall back to a generated UUID and persist it so the id stays stable.
+        let id = uuid_fallback();
+        let _ = save_device_id(&id);
+        id
+    });
+
+    Ok(id.clone())
+}
+
+fn uuid_fallback() -> String {
+    use std::io::Read;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    // Draw 16 random bytes and shape them into a UUID v4 (RFC 4122). If
+    // /dev/urandom is somehow unavailable, degrade to time + pid.
+    let mut bytes = [0u8; 16];
+    let ok = fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .is_ok();
+    if ok {
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        return format!(
+            "{}-{}-{}-{}-{}",
+            &hex[0..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..32]
+        );
+    }
+
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("jellygala-{}-{}", timestamp, std::process::id())
+}
+
+fn save_device_id(device_id: &str) -> Result<()> {
+    let dir = config_dir();
+    fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let path = dir.join("device-id");
+    fs::write(&path, device_id).with_context(|| format!("writing {}", path.display()))?;
+    Ok(())
+}
+
 pub fn load_session() -> Option<Session> {
     let text = fs::read_to_string(session_path()).ok()?;
     let session: Session = toml::from_str(&text).ok()?;
@@ -172,4 +243,15 @@ pub fn save_settings(settings: &Settings) -> Result<()> {
         .with_context(|| format!("opening {}", path.display()))?;
     file.write_all(text.as_bytes())?;
     Ok(())
+}
+
+/// Re-reads the settings file, applies `update` to the fresh contents, and
+/// writes them back, returning the stored result. Every writer goes through
+/// here so no writer can clobber fields another writer owns (e.g. a stale
+/// in-memory copy reverting a volume change made elsewhere).
+pub fn update_settings(update: impl FnOnce(&mut Settings)) -> Result<Settings> {
+    let mut settings = load_settings();
+    update(&mut settings);
+    save_settings(&settings)?;
+    Ok(settings)
 }
