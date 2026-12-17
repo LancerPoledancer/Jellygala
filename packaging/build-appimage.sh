@@ -51,5 +51,7 @@ if [[ ! -e /dev/fuse ]]; then
   export APPIMAGE_EXTRACT_AND_RUN=1
 fi
 
-"$TOOL" --no-appstream "$APPDIR" "$OUTPUT"
+TMP_OUTPUT="$OUTPUT.tmp"
+"$TOOL" --no-appstream "$APPDIR" "$TMP_OUTPUT"
+mv -f "$TMP_OUTPUT" "$OUTPUT"
 echo "Built $OUTPUT"
