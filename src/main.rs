@@ -25,7 +25,7 @@ use crate::ui::Notice;
 use crate::ui::{browse, login};
 
 struct Shell {
-    window: ApplicationWindow,
+    window: glib::WeakRef<ApplicationWindow>,
     page: GtkBox,
     player: Rc<Player>,
     manager: Rc<SkinManager>,
@@ -41,7 +41,10 @@ impl Shell {
     }
 
     fn show_login(self: &Rc<Self>, message: Option<String>) {
-        self.window.set_titlebar(None::<&gtk::Widget>);
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        window.set_titlebar(None::<&gtk::Widget>);
         let weak = Rc::downgrade(self);
         let page = login::build(message, &self.manager, move |session| {
             if let Some(shell) = weak.upgrade() {
@@ -52,6 +55,9 @@ impl Shell {
     }
 
     fn show_browse(self: &Rc<Self>, session: Session) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
         let weak = Rc::downgrade(self);
         let player = self.player.clone();
         let on_logout: Rc<dyn Fn()> = Rc::new(move || {
@@ -64,7 +70,7 @@ impl Shell {
             }
         });
         let root = browse::build(
-            &self.window,
+            &window,
             session,
             self.player.clone(),
             &self.manager,
@@ -200,13 +206,24 @@ fn activate(app: &Application) {
     overlay.add_overlay(&column);
     window.set_child(Some(&overlay));
 
+    let shell_window = glib::WeakRef::new();
+    shell_window.set(Some(&window));
     let shell = Rc::new(Shell {
-        window: window.clone(),
+        window: shell_window,
         page: page.clone(),
         player: player.clone(),
         manager: manager.clone(),
         notice,
     });
+    {
+        // The window owns the Shell for its entire lifetime. Shell only keeps a
+        // weak reference back to the window, so this does not form a cycle.
+        let shell = shell.clone();
+        window.connect_close_request(move |_| {
+            let _ = &shell;
+            glib::Propagation::Proceed
+        });
+    }
 
     if let Some(session) = config::load_session() {
         shell.show_browse(session);
