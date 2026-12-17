@@ -176,8 +176,8 @@ impl QueuePanel {
         }
         *self.signature.borrow_mut() = signature;
 
-        while let Some(child) = self.list.first_child() {
-            self.list.remove(&child);
+        while let Some(row) = self.list.row_at_index(0) {
+            self.list.remove(&row);
         }
 
         if snapshot.items.is_empty() {

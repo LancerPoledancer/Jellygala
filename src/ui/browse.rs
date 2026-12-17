@@ -116,8 +116,9 @@ fn rule() -> GtkBox {
 }
 
 fn clear_list(list: &ListBox) {
-    while let Some(child) = list.first_child() {
-        list.remove(&child);
+    // GtkListBox can own internal children (such as a popover); only iterate rows.
+    while let Some(row) = list.row_at_index(0) {
+        list.remove(&row);
     }
 }
 
