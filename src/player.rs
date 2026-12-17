@@ -19,7 +19,7 @@ type EventHandler = Rc<RefCell<Option<Box<dyn Fn(PlayerEvent)>>>>;
 /// default GLib main context.
 pub struct Player {
     playbin: gst::Element,
-    token: Arc<Mutex<String>>,
+    authorization: Arc<Mutex<String>>,
     playing: Rc<Cell<bool>>,
     has_track: Cell<bool>,
     volume: Cell<f64>,
@@ -36,30 +36,34 @@ impl Player {
                 anyhow!("creating playbin3 (are GStreamer plugins installed?): {err}")
             })?;
 
-        let token: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+        let authorization: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
         let event_handler: EventHandler = Rc::new(RefCell::new(None));
 
-        // Inject the Jellyfin access token into souphttpsrc once playbin3 creates it.
-        // The signal may fire from a streaming thread, hence the Send + Sync closure.
+        // Inject the Jellyfin Authorization header into souphttpsrc once
+        // playbin3 creates it. The signal may fire from a streaming thread,
+        // hence the Send + Sync closure.
         {
-            let token = token.clone();
+            let authorization = authorization.clone();
             playbin.connect("source-setup", false, move |values| {
                 if let Some(source) = values
                     .get(1)
                     .and_then(|value| value.get::<gst::Element>().ok())
                 {
-                    let token = token.lock().map(|guard| guard.clone()).unwrap_or_default();
-                    if !token.is_empty() {
+                    let authorization = authorization
+                        .lock()
+                        .map(|guard| guard.clone())
+                        .unwrap_or_default();
+                    if !authorization.is_empty() {
                         if source.find_property("extra-headers").is_some() {
                             // GStreamer >= 1.24 souphttpsrc: GstStructure of headers.
                             let headers = gst::Structure::from_iter(
                                 "extra-headers",
-                                [("X-Emby-Token", token.to_send_value())],
+                                [("Authorization", authorization.to_send_value())],
                             );
                             source.set_property("extra-headers", headers);
                         } else if source.find_property("http-headers").is_some() {
                             // Older souphttpsrc: CRLF-separated header string.
-                            let headers = format!("X-Emby-Token: {token}\r\n");
+                            let headers = format!("Authorization: {authorization}\r\n");
                             source.set_property("http-headers", headers);
                         }
                     }
@@ -111,7 +115,7 @@ impl Player {
 
         Ok(Self {
             playbin,
-            token,
+            authorization,
             playing,
             has_track: Cell::new(false),
             volume: Cell::new(1.0),
@@ -129,9 +133,10 @@ impl Player {
     }
 
     /// Replaces the current track and starts playing the given URI.
-    pub fn play(&self, uri: &str, token: &str) -> Result<()> {
-        if let Ok(mut guard) = self.token.lock() {
-            *guard = token.to_string();
+    /// `authorization` is the full `Authorization` header value.
+    pub fn play(&self, uri: &str, authorization: &str) -> Result<()> {
+        if let Ok(mut guard) = self.authorization.lock() {
+            *guard = authorization.to_string();
         }
         let _ = self.playbin.set_state(gst::State::Ready);
         self.playbin.set_property("uri", uri);

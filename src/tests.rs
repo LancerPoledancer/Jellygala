@@ -236,6 +236,14 @@ fn make_wav(seconds: f32) -> Vec<u8> {
     buffer
 }
 
+fn has_token_auth(request: &Request, token: &str) -> bool {
+    request.header("x-emby-token").is_none()
+        && request
+            .header("authorization")
+            .map(|value| value.contains(&format!("Token=\"{token}\"")))
+            .unwrap_or(false)
+}
+
 fn mock_handler(request: &Request) -> (u16, &'static str, Vec<u8>) {
     const JSON: &str = "application/json";
     let path = request.path();
@@ -262,7 +270,7 @@ fn mock_handler(request: &Request) -> (u16, &'static str, Vec<u8>) {
             }
         }
         ("GET", "/Artists") => {
-            if request.header("x-emby-token") != Some(TEST_TOKEN) {
+            if !has_token_auth(request, TEST_TOKEN) {
                 return (401, JSON, Vec::new());
             }
             (
@@ -273,7 +281,7 @@ fn mock_handler(request: &Request) -> (u16, &'static str, Vec<u8>) {
             )
         }
         ("GET", "/Items") => {
-            if request.header("x-emby-token") != Some(TEST_TOKEN) {
+            if !has_token_auth(request, TEST_TOKEN) {
                 return (401, JSON, Vec::new());
             }
             match request.query("IncludeItemTypes").as_deref() {
@@ -293,7 +301,7 @@ fn mock_handler(request: &Request) -> (u16, &'static str, Vec<u8>) {
             }
         }
         ("GET", "/Items/album-1/Images/Primary") => {
-            if request.header("x-emby-token") != Some(TEST_TOKEN) {
+            if !has_token_auth(request, TEST_TOKEN) {
                 return (401, "image/png", Vec::new());
             }
             (200, "image/png", PNG_1X1.to_vec())
@@ -303,7 +311,7 @@ fn mock_handler(request: &Request) -> (u16, &'static str, Vec<u8>) {
             lower.starts_with("/audio/") && lower.ends_with("/stream")
         } =>
         {
-            if request.header("x-emby-token") != Some(TEST_TOKEN) {
+            if !has_token_auth(request, TEST_TOKEN) {
                 return (401, "audio/wav", Vec::new());
             }
             (200, "audio/wav", make_wav(1.5))
@@ -365,8 +373,14 @@ fn live_login_against_real_server() {
 
     let session = block_on(auth::login(&server, &username, &password))
         .expect("correct credentials should log in");
-    assert!(!session.access_token.is_empty(), "session should carry a token");
-    assert!(!session.user_id.is_empty(), "session should carry a user id");
+    assert!(
+        !session.access_token.is_empty(),
+        "session should carry a token"
+    );
+    assert!(
+        !session.user_id.is_empty(),
+        "session should carry a user id"
+    );
     assert_eq!(session.username, username);
 }
 
@@ -427,7 +441,7 @@ fn browse_endpoints_and_token_auth() {
         .iter()
         .find(|request| request.path() == "/Artists")
         .expect("artists request");
-    assert_eq!(artists_request.header("x-emby-token"), Some(TEST_TOKEN));
+    assert_eq!(artists_request.header("x-emby-token"), None);
     let authorization = artists_request
         .header("authorization")
         .expect("browse requests should send an authorization header");
@@ -438,6 +452,10 @@ fn browse_endpoints_and_token_auth() {
     assert!(
         authorization.contains("DeviceId=\"") && authorization.contains("Version=\""),
         "authorization header should carry the device identity: {authorization}"
+    );
+    assert!(
+        authorization.contains(&format!("Token=\"{TEST_TOKEN}\"")),
+        "authorization header should carry the access token: {authorization}"
     );
     assert_eq!(artists_request.query("UserId").as_deref(), Some("user-1"));
 
@@ -535,7 +553,10 @@ fn player_streams_with_auth_header_and_controls() {
     let player = Player::new().expect("create player");
 
     let uri = format!("{}/audio/track-1/stream", server.base_url());
-    player.play(&uri, TEST_TOKEN).expect("start playback");
+    let test_client = Client::new(&server.base_url(), Some(TEST_TOKEN), Some("user-1")).unwrap();
+    player
+        .play(&uri, test_client.authorization_header())
+        .expect("start playback");
 
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut saw_header = false;
@@ -543,8 +564,7 @@ fn player_streams_with_auth_header_and_controls() {
     while Instant::now() < deadline {
         let requests = server.requests();
         if requests.iter().any(|request| {
-            request.path() == "/audio/track-1/stream"
-                && request.header("x-emby-token") == Some(TEST_TOKEN)
+            request.path() == "/audio/track-1/stream" && has_token_auth(request, TEST_TOKEN)
         }) {
             saw_header = true;
         }
@@ -557,7 +577,7 @@ fn player_streams_with_auth_header_and_controls() {
 
     assert!(
         saw_header,
-        "stream request should carry the X-Emby-Token header"
+        "stream request should carry the Authorization header with the token"
     );
     assert!(
         ready,

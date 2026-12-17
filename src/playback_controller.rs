@@ -139,9 +139,8 @@ impl PlaybackController {
     }
 
     fn start_item(&self, item: &QueueItem) -> Result<()> {
-        let token = self.client.token().unwrap_or_default().to_string();
         let uri = self.client.stream_url(&item.track.track_id);
-        self.player.play(&uri, &token)?;
+        self.player.play(&uri, self.client.authorization_header())?;
         self.loaded.set(true);
         self.emit_change();
         Ok(())

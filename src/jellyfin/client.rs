@@ -41,31 +41,38 @@ pub fn normalize_server_url(input: &str) -> String {
 pub struct Client {
     http: reqwest::Client,
     base_url: String,
-    token: Option<String>,
+    authorization: String,
     user_id: Option<String>,
+}
+
+/// Builds the modern `Authorization: MediaBrowser ...` header value.
+///
+/// Jellyfin 12 disables legacy auth (`X-Emby-Token`, `?api_key=`) by default
+/// and rejects requests carrying two auth mechanisms, so the token belongs in
+/// this header and nowhere else. The same format is accepted by Jellyfin 10.8+
+/// and Emby.
+fn authorization_header(token: Option<&str>) -> Result<String> {
+    let device_id = crate::config::device_id()?;
+    let mut value = format!(
+        "MediaBrowser Client=\"{CLIENT_NAME}\", Device=\"Linux\", DeviceId=\"{device_id}\", Version=\"{CLIENT_VERSION}\""
+    );
+    if let Some(token) = token {
+        if token.is_empty() || token.chars().any(|ch| ch == '"' || ch.is_control()) {
+            return Err(anyhow!("access token contains invalid header characters"));
+        }
+        value.push_str(&format!(", Token=\"{token}\""));
+    }
+    Ok(value)
 }
 
 impl Client {
     pub fn new(base_url: &str, token: Option<&str>, user_id: Option<&str>) -> Result<Self> {
+        let authorization = authorization_header(token)?;
         let mut headers = HeaderMap::new();
-        let auth_value = format!(
-            "MediaBrowser Client=\"{CLIENT_NAME}\", Device=\"Linux\", DeviceId=\"{}\", Version=\"{CLIENT_VERSION}\"",
-            crate::config::device_id()?
-        );
         headers.insert(
             HeaderName::from_static("authorization"),
-            HeaderValue::from_str(&auth_value).context("building authorization header")?,
+            HeaderValue::from_str(&authorization).context("building authorization header")?,
         );
-        headers.insert(
-            HeaderName::from_static("x-emby-device-name"),
-            HeaderValue::from_static(CLIENT_NAME),
-        );
-        if let Some(token) = token {
-            headers.insert(
-                HeaderName::from_static("x-emby-token"),
-                HeaderValue::from_str(token).context("token contains invalid header characters")?,
-            );
-        }
 
         let http = reqwest::Client::builder()
             .default_headers(headers)
@@ -76,7 +83,7 @@ impl Client {
         Ok(Self {
             http,
             base_url: normalize_server_url(base_url),
-            token: token.map(str::to_string),
+            authorization,
             user_id: user_id.map(str::to_string),
         })
     }
@@ -89,8 +96,10 @@ impl Client {
         )
     }
 
-    pub fn token(&self) -> Option<&str> {
-        self.token.as_deref()
+    /// The full `Authorization` header value, including the access token when
+    /// one was supplied. Used for media streams outside reqwest.
+    pub fn authorization_header(&self) -> &str {
+        &self.authorization
     }
 
     pub fn user_id(&self) -> Result<&str> {
