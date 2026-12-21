@@ -31,13 +31,6 @@ pub fn build(ctx: &UiContext) -> GtkBox {
     let feed = GtkBox::new(Orientation::Vertical, 22);
     feed.add_css_class("jg-home-feed");
 
-    let header = components::page_header(
-        ctx,
-        "Home",
-        "Recently played, favorites, and more from your archive",
-    );
-    feed.append(&header.root);
-
     let status = Label::builder()
         .label("Opening the archive…")
         .xalign(0.0)

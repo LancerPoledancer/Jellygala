@@ -7,21 +7,29 @@ use gtk4::{Box as GtkBox, Button, CheckButton, Label, Orientation, Popover};
 use crate::config::ThemeMode;
 use crate::skin::{SkinManager, SkinState};
 
-/// Header button that opens the appearance menu: skin, theme, and skin tools.
-pub struct AppearanceMenu {
+/// Header button that opens the settings menu: appearance, account, and any
+/// future app settings.
+///
+/// To add a setting: append a `heading(...)` + widgets block inside
+/// [`SettingsMenu::build`], separated from the previous group with `rule()`.
+/// Widgets that reflect live state should be plain `CheckButton`s named
+/// `skin-<id>` / `theme-<slug>` so `sync_checks` can keep them in sync, or be
+/// rebuilt by extending the `rebuild` condition in [`SettingsMenu::refresh`].
+pub struct SettingsMenu {
     pub button: Button,
     content: GtkBox,
     manager: Weak<SkinManager>,
+    on_logout: Rc<dyn Fn()>,
     built_skins: RefCell<Vec<String>>,
     built_theme: Cell<Option<ThemeMode>>,
     updating: Rc<Cell<bool>>,
 }
 
-impl AppearanceMenu {
-    pub fn new(manager: &Rc<SkinManager>) -> Rc<Self> {
+impl SettingsMenu {
+    pub fn new(manager: &Rc<SkinManager>, on_logout: Rc<dyn Fn()>) -> Rc<Self> {
         let button = Button::builder()
-            .icon_name("applications-graphics-symbolic")
-            .tooltip_text("Appearance")
+            .icon_name("emblem-system-symbolic")
+            .tooltip_text("Settings")
             .build();
         button.add_css_class("jg-icon-btn");
 
@@ -41,6 +49,7 @@ impl AppearanceMenu {
             button,
             content,
             manager: Rc::downgrade(manager),
+            on_logout,
             built_skins: RefCell::new(Vec::new()),
             built_theme: Cell::new(None),
             updating: Rc::new(Cell::new(false)),
@@ -91,6 +100,8 @@ impl AppearanceMenu {
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
         }
+
+        // ----- Appearance -----
 
         self.content.append(&heading("Skin"));
         let mut group: Option<CheckButton> = None;
@@ -185,6 +196,19 @@ impl AppearanceMenu {
             });
         }
         self.content.append(&folder);
+
+        // ----- Account -----
+
+        self.content.append(&rule());
+        self.content.append(&heading("Account"));
+
+        let logout = Button::with_label("Log out");
+        logout.add_css_class("jg-menu-item");
+        {
+            let on_logout = self.on_logout.clone();
+            logout.connect_clicked(move |_| on_logout());
+        }
+        self.content.append(&logout);
 
         *self.built_skins.borrow_mut() = state.skins.iter().map(|skin| skin.id.clone()).collect();
         self.built_theme.set(Some(state.mode));

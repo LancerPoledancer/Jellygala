@@ -9,7 +9,7 @@ use gtk4::{
 use crate::jellyfin::client::Client;
 use crate::playback_controller::PlaybackController;
 use crate::skin::SkinManager;
-use crate::ui::appearance::AppearanceMenu;
+use crate::ui::settings::SettingsMenu;
 use crate::ui::art::ArtCache;
 use crate::ui::nav::{Navigator, Route, Section};
 use crate::ui::playback::PlaybackBar;
@@ -84,7 +84,7 @@ pub fn build(
         controller.set_on_error(move |message| notice(Some(message)));
     }
     let art = ArtCache::new(ART_CACHE_CAPACITY);
-    let appearance = AppearanceMenu::new(manager);
+    let settings = SettingsMenu::new(manager, on_logout.clone());
 
     // ----- header ----
 
@@ -98,8 +98,6 @@ pub fn build(
 
     let wordmark = Label::new(Some("Jellygala"));
     wordmark.add_css_class("jg-wordmark");
-    let tagline = Label::new(Some("PRIVATE LISTENING ARCHIVE"));
-    tagline.add_css_class("jg-tagline");
     let search = SearchEntry::new();
     search.add_css_class("jg-header-search");
     search.set_placeholder_text(Some("Search the archive…"));
@@ -107,7 +105,6 @@ pub fn build(
     let brand_text = GtkBox::new(Orientation::Vertical, 0);
     brand_text.set_valign(Align::Center);
     brand_text.append(&wordmark);
-    brand_text.append(&tagline);
     brand_text.append(&search);
     let brand = GtkBox::new(Orientation::Horizontal, 10);
     brand.add_css_class("jg-brand");
@@ -121,36 +118,23 @@ pub fn build(
         &session.username
     }));
     user_label.add_css_class("jg-header-user");
-    let logout_button = Button::with_label("Log out");
-    logout_button.add_css_class("jg-btn");
-    logout_button.set_tooltip_text(Some("Sign out and clear the saved session"));
-    header.pack_end(&logout_button);
+    header.pack_end(&settings.button);
     header.pack_end(&user_label);
-    header.pack_end(&appearance.button);
     window.set_titlebar(Some(&header));
     window.set_title(Some("Jellygala"));
 
-    {
-        let controller = controller.clone();
-        let on_logout = on_logout.clone();
-        logout_button.connect_clicked(move |_| {
-            controller.stop();
-            on_logout();
-        });
-    }
-
-    // Keep the brand sigil and the appearance menu in sync with the skin.
+    // Keep the brand sigil and the settings menu in sync with the skin.
     {
         let state = manager.state();
         apply_sigil(&sigil, &state);
-        appearance.refresh(&state);
+        settings.refresh(&state);
         let sigil = sigil.downgrade();
-        let appearance = appearance.clone();
+        let settings = settings.clone();
         manager.add_listener(move |state| {
             if let Some(sigil) = sigil.upgrade() {
                 apply_sigil(&sigil, state);
             }
-            appearance.refresh(state);
+            settings.refresh(state);
         });
     }
 

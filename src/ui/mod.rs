@@ -1,4 +1,4 @@
-pub mod appearance;
+pub mod settings;
 pub mod art;
 pub mod background;
 pub mod browse;

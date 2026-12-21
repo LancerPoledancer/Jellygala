@@ -317,7 +317,7 @@ impl Skin {
     }
 }
 
-/// Summary used to populate the appearance menu.
+/// Summary used to populate the settings menu.
 #[derive(Debug, Clone)]
 pub struct SkinSummary {
     pub id: String,
