@@ -88,6 +88,10 @@ impl PlaybackBar {
             .tooltip_text("Play / Pause")
             .build();
         play.add_css_class("jg-play");
+        // Keep the disc circular: without this the button stretches to the
+        // row height and border-radius: 999px turns it into a pill.
+        play.set_valign(Align::Center);
+        play.set_halign(Align::Center);
         let next = icon_button("media-skip-forward-symbolic", "Next");
         let repeat = icon_button("media-playlist-repeat-symbolic", "Repeat: off");
 
@@ -427,6 +431,7 @@ fn icon_button(icon: &str, tooltip: &str) -> Button {
         .tooltip_text(tooltip)
         .build();
     button.add_css_class("jg-icon-btn");
+    button.set_valign(Align::Center);
     button
 }
 

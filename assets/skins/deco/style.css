@@ -75,6 +75,16 @@ headerbar.jg-header {
   -gtk-icon-size: 28px;
 }
 
+/* Palette for the Cairo-painted sliders. Custom drawing can only read the
+ * CSS `color`, so each rail gets its hue here rather than in Rust. */
+.jg-sigil-volume {
+  color: #c294f5;
+}
+
+.jg-sigil-seek {
+  color: var(--jg-sigil);
+}
+
 .jg-wordmark {
   font-family: var(--jg-font-display);
   font-size: 20px;

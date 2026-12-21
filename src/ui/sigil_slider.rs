@@ -2,14 +2,14 @@
 //!
 //! A native `GtkScale` still owns pointer/keyboard input and accessibility,
 //! but its stock rendering is hidden. Above it a small Cairo canvas paints the
-//! brass rail, a lacquer sigil medallion, and a living flame wisp that follows
-//! the thumb. The accent colour comes from the active skin through CSS.
+//! rail and a sigil medallion. The palette comes from the active skin through
+//! CSS (`color`), so every style GTK can express stays in the stylesheet; the
+//! drawing itself is static and repaints only when the value changes.
 
 use std::f64::consts::TAU;
-use std::time::Duration;
 
 use gtk4::prelude::*;
-use gtk4::{cairo, gdk, glib, Align, DrawingArea, Overlay, Scale};
+use gtk4::{cairo, gdk, Align, DrawingArea, Overlay, Scale};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SigilKind {
@@ -17,13 +17,19 @@ pub enum SigilKind {
     Volume,
 }
 
-/// Wraps `scale` in an overlay that draws the sigil flame treatment.
+/// Wraps `scale` in an overlay that draws the sigil treatment.
 pub fn wrap(scale: &Scale, kind: SigilKind) -> Overlay {
     scale.add_css_class("jg-sigil-scale");
     scale.set_hexpand(true);
 
     let canvas = DrawingArea::new();
     canvas.add_css_class("jg-sigil-draw");
+    // Lets the skin give each rail its own `color` (the only style property a
+    // custom-drawn widget can read).
+    canvas.add_css_class(match kind {
+        SigilKind::Seek => "jg-sigil-seek",
+        SigilKind::Volume => "jg-sigil-volume",
+    });
     canvas.set_hexpand(true);
     canvas.set_vexpand(true);
     canvas.set_halign(Align::Fill);
@@ -35,8 +41,8 @@ pub fn wrap(scale: &Scale, kind: SigilKind) -> Overlay {
     overlay.set_child(Some(scale));
     overlay.add_overlay(&canvas);
 
-    // Repaint whenever the scale's value is adjusted programmatically (track
-    // changes, volume updates from shortcuts, etc.).
+    // Repaint when the scale's value is adjusted (track changes, volume
+    // updates from shortcuts, etc.). Nothing animates, so there is no timer.
     {
         let weak = canvas.downgrade();
         scale.connect_value_changed(move |_| {
@@ -60,27 +66,6 @@ pub fn wrap(scale: &Scale, kind: SigilKind) -> Overlay {
             if let Some(scale) = weak_scale.upgrade() {
                 draw(area, cr, width, height, &scale, kind);
             }
-        });
-    }
-
-    // Drive the wispy flame animation. The timer ends once the canvas is gone
-    // (browse page teardown), so it cannot keep the page alive.
-    {
-        let weak = canvas.downgrade();
-        glib::timeout_add_local(Duration::from_millis(33), move || {
-            let Some(canvas) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if !canvas.is_mapped() {
-                return glib::ControlFlow::Continue;
-            }
-            let animations = gtk4::Settings::default()
-                .map(|settings| settings.is_gtk_enable_animations())
-                .unwrap_or(true);
-            if animations {
-                canvas.queue_draw();
-            }
-            glib::ControlFlow::Continue
         });
     }
 
@@ -217,10 +202,11 @@ fn draw(
         0.0
     };
 
+    // Colour comes from the stylesheet (`color` on the canvas), so the skin
+    // owns the palette.
     let accent = Color::from_gdk(area.color());
     let light = prefers_light(area.upcast_ref());
     let dim = if scale.is_sensitive() { 1.0 } else { 0.42 };
-    let time = glib::monotonic_time() as f64 / 1_000_000.0;
 
     let (radius, track_h) = match kind {
         SigilKind::Seek => (10.0, 4.5),
@@ -283,159 +269,26 @@ fn draw(
         cr.fill().ok();
     }
 
-    // ----- flame + sigil medallion -----
-    draw_flames(cr, tx, cy, radius, accent, time, dim, kind, light);
-    draw_medallion(cr, tx, cy, radius, accent, dim);
+    // ----- sigil medallion -----
+    // The loudness still shapes the mark (a quiet ember at silence, a bold
+    // sigil at full volume), but nothing animates.
+    let energy = match kind {
+        SigilKind::Volume => fraction,
+        SigilKind::Seek => 0.55,
+    };
+    draw_medallion(cr, tx, cy, radius, accent, dim, kind, energy);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_flames(
+fn draw_medallion(
     cr: &cairo::Context,
     tx: f64,
     cy: f64,
     radius: f64,
     accent: Color,
-    time: f64,
     dim: f64,
     kind: SigilKind,
-    light: bool,
+    energy: f64,
 ) {
-    let boost = match kind {
-        SigilKind::Seek => 1.08,
-        SigilKind::Volume => 1.04,
-    };
-    let pulse = 0.86 + 0.14 * (time * 2.4).sin();
-
-    // Soft ember halo around the medallion.
-    let halo_cy = cy - radius * 0.10;
-    let halo_radius = radius * 2.15;
-    let halo = cairo::RadialGradient::new(tx, halo_cy, 0.0, tx, halo_cy, halo_radius);
-    let glow = accent.lighten(0.18);
-    halo.add_color_stop_rgba(0.0, glow.r, glow.g, glow.b, 0.34 * pulse * dim);
-    halo.add_color_stop_rgba(0.45, accent.r, accent.g, accent.b, 0.15 * pulse * dim);
-    halo.add_color_stop_rgba(1.0, accent.r, accent.g, accent.b, 0.0);
-    let _ = cr.set_source(&halo);
-    cr.arc(tx, halo_cy, halo_radius, 0.0, TAU);
-    cr.fill().ok();
-
-    // Outer wispy tongues.
-    for i in 0..5 {
-        let fi = i as f64;
-        let phase = time * (2.10 + 0.27 * fi) + fi * 1.31;
-        let spread = fi - 2.0;
-        let base_x = tx + spread * radius * 0.16 + (time * 1.6 + fi * 1.7).sin() * radius * 0.04;
-        let base_y = cy - radius * 0.08;
-        let height = radius
-            * boost
-            * (2.05 - spread.abs() * 0.22
-                + 0.38 * (phase * 0.87).sin()
-                + 0.12 * (time * 1.4 + fi * 0.7).cos());
-        let sway = phase.sin() * radius * 0.38
-            + (phase * 0.57 + 0.8).sin() * radius * 0.18
-            + spread * radius * 0.09;
-        let tip_x = base_x + sway;
-        let tip_y = (base_y - height).max(1.0);
-        let half = radius * (0.22 + 0.06 * ((i % 3) as f64));
-        flame_tongue(
-            cr,
-            base_x,
-            base_y,
-            tip_x,
-            tip_y,
-            half,
-            sway,
-            if light { accent.darken(0.12) } else { accent },
-            if light { 0.88 } else { 0.80 } * dim,
-            0.28 * boost,
-        );
-    }
-
-    // Bright inner core.
-    for i in 0..3 {
-        let fi = i as f64;
-        let phase = time * (2.60 + 0.40 * fi) + fi * 1.90;
-        let spread = fi - 1.0;
-        let base_x = tx + spread * radius * 0.12;
-        let base_y = cy - radius * 0.05;
-        let height = radius * boost * (1.45 + 0.22 * (phase * 1.10).sin());
-        let sway = phase.sin() * radius * 0.24;
-        let tip_x = base_x + sway;
-        let tip_y = (base_y - height).max(2.0);
-        flame_tongue(
-            cr,
-            base_x,
-            base_y,
-            tip_x,
-            tip_y,
-            radius * 0.14,
-            sway,
-            accent.lighten(if light { 0.18 } else { 0.48 }),
-            0.95 * dim,
-            0.18 * boost,
-        );
-    }
-
-    // Rising embers.
-    for i in 0..7 {
-        let fi = i as f64;
-        let p = (time * (0.32 + 0.03 * fi) + fi * 0.137) % 1.0;
-        let lateral = (fi - 3.0) * radius * 0.18;
-        let drift = (time * 2.2 + fi * 1.77).sin() * radius * 0.48 * p;
-        let x = tx + lateral + drift;
-        let y = (cy - radius * 1.10 - p * radius * 2.20).max(1.5);
-        let alpha = (1.0 - p) * 0.78 * dim;
-        if alpha > 0.02 {
-            let color = accent.lighten(if light { 0.12 } else { 0.35 });
-            cr.set_source_rgba(color.r, color.g, color.b, alpha);
-            cr.arc(x, y, (1.5 - p * 0.9).max(0.4), 0.0, TAU);
-            cr.fill().ok();
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn flame_tongue(
-    cr: &cairo::Context,
-    base_x: f64,
-    base_y: f64,
-    tip_x: f64,
-    tip_y: f64,
-    half_w: f64,
-    sway: f64,
-    color: Color,
-    alpha: f64,
-    spread: f64,
-) {
-    let height = (base_y - tip_y).max(1.0);
-    let gradient = cairo::LinearGradient::new(base_x, base_y, tip_x, tip_y);
-    gradient.add_color_stop_rgba(0.0, color.r, color.g, color.b, alpha);
-    gradient.add_color_stop_rgba(0.50, color.r, color.g, color.b, alpha * 0.72);
-    gradient.add_color_stop_rgba(1.0, color.r, color.g, color.b, 0.0);
-    let _ = cr.set_source(&gradient);
-
-    cr.new_path();
-    cr.move_to(base_x - half_w * 0.8, base_y);
-    cr.curve_to(
-        base_x - half_w * (1.25 + spread),
-        base_y - height * 0.35,
-        base_x - half_w * 0.45 + sway * 0.35,
-        base_y - height * 0.68,
-        tip_x,
-        tip_y,
-    );
-    cr.curve_to(
-        base_x + half_w * 0.55 + sway * 0.40,
-        base_y - height * 0.62,
-        base_x + half_w * (1.10 + spread * 0.5),
-        base_y - height * 0.30,
-        base_x + half_w * 0.8,
-        base_y,
-    );
-    cr.close_path();
-    cr.fill().ok();
-}
-
-fn draw_medallion(cr: &cairo::Context, tx: f64, cy: f64, radius: f64, accent: Color, dim: f64) {
     // Drop shadow.
     let shadow = cairo::RadialGradient::new(
         tx,
@@ -476,60 +329,111 @@ fn draw_medallion(cr: &cairo::Context, tx: f64, cy: f64, radius: f64, accent: Co
     cr.arc(tx, cy, radius - 0.8, 0.0, TAU);
     cr.stroke().ok();
 
-    // Inner ring.
-    cr.set_line_width(0.9);
-    set_color(cr, accent.lighten(0.05).with_alpha(0.45 * dim));
-    cr.arc(tx, cy, radius * 0.70, 0.0, TAU);
+    // Inner ring frames the pentagram; the reticle brings its own ring.
+    if kind == SigilKind::Volume {
+        cr.set_line_width(0.9);
+        set_color(cr, accent.lighten(0.05).with_alpha(0.45 * dim));
+        cr.arc(tx, cy, radius * 0.70, 0.0, TAU);
+        cr.stroke().ok();
+    }
+
+    match kind {
+        SigilKind::Seek => draw_reticle(cr, tx, cy, radius, accent, dim),
+        SigilKind::Volume => draw_pentagram(cr, tx, cy, radius, accent, dim, energy),
+    }
+}
+
+/// Gun-sight reticle used by the seek rail: an open ring with cardinal ticks.
+fn draw_reticle(cr: &cairo::Context, tx: f64, cy: f64, radius: f64, accent: Color, dim: f64) {
+    let ring = radius * 0.54;
+
+    // Open reticle ring, broken at the cardinal points.
+    cr.set_line_width(radius * 0.11);
+    set_color(cr, accent.with_alpha(0.95 * dim));
+    for i in 0..4 {
+        let start = i as f64 * std::f64::consts::FRAC_PI_2 + 0.38;
+        let end = (i + 1) as f64 * std::f64::consts::FRAC_PI_2 - 0.38;
+        cr.arc(tx, cy, ring, start, end);
+        cr.stroke().ok();
+    }
+
+    // Cardinal ticks.
+    cr.set_line_width(radius * 0.13);
+    for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
+        cr.move_to(tx + dx * ring * 1.22, cy + dy * ring * 1.22);
+        cr.line_to(tx + dx * ring * 1.62, cy + dy * ring * 1.62);
+        cr.stroke().ok();
+    }
+
+    // Centre dot.
+    set_color(cr, accent.lighten(0.38).with_alpha(dim));
+    cr.arc(tx, cy, radius * 0.08, 0.0, TAU);
+    cr.fill().ok();
+}
+
+/// Refined pentagram for the volume sigil: a crisp five-point star inside a
+/// fine ring, bolder as the loudness rises.
+fn draw_pentagram(
+    cr: &cairo::Context,
+    tx: f64,
+    cy: f64,
+    radius: f64,
+    accent: Color,
+    dim: f64,
+    energy: f64,
+) {
+    let glow_alpha = (0.10 + 0.16 * energy) * dim;
+
+    // Soft aura behind the mark.
+    let aura = cairo::RadialGradient::new(tx, cy, 0.0, tx, cy, radius * 0.9);
+    aura.add_color_stop_rgba(0.0, accent.r, accent.g, accent.b, glow_alpha);
+    aura.add_color_stop_rgba(1.0, accent.r, accent.g, accent.b, 0.0);
+    let _ = cr.set_source(&aura);
+    cr.arc(tx, cy, radius * 0.9, 0.0, TAU);
+    cr.fill().ok();
+
+    // Points of the star, leaning slightly for a hand-set look.
+    let reach = radius * (0.50 + 0.04 * energy);
+    let tilt = -0.28;
+    let mut points = [(0.0, 0.0); 5];
+    for (i, point) in points.iter_mut().enumerate() {
+        let angle = tilt + i as f64 * TAU / 5.0 - std::f64::consts::FRAC_PI_2;
+        *point = (tx + angle.cos() * reach, cy + angle.sin() * reach);
+    }
+
+    // Fine containing ring.
+    cr.set_line_width(0.8);
+    set_color(cr, accent.with_alpha((0.35 + 0.25 * energy) * dim));
+    cr.arc(tx, cy, radius * 0.64, 0.0, TAU);
     cr.stroke().ok();
 
-    // Four-point arcane star.
-    set_color(cr, accent.lighten(0.42).with_alpha(0.98 * dim));
-    let top = (tx, cy - radius * 0.56);
-    let right = (tx + radius * 0.42, cy);
-    let bottom = (tx, cy + radius * 0.56);
-    let left = (tx - radius * 0.42, cy);
-    cr.new_path();
-    cr.move_to(top.0, top.1);
-    cr.curve_to(
-        tx + radius * 0.10,
-        cy - radius * 0.16,
-        tx + radius * 0.16,
-        cy - radius * 0.10,
-        right.0,
-        right.1,
+    // The star itself, in the classic stroke order.
+    let order = [0usize, 2, 4, 1, 3, 0];
+    for pair in order.windows(2) {
+        let (x1, y1) = points[pair[0]];
+        let (x2, y2) = points[pair[1]];
+        cr.move_to(x1, y1);
+        cr.line_to(x2, y2);
+    }
+    cr.set_line_width(1.1 + 0.5 * energy);
+    set_color(
+        cr,
+        accent.lighten(0.22).with_alpha((0.75 + 0.25 * energy) * dim),
     );
-    cr.curve_to(
-        tx + radius * 0.16,
-        cy + radius * 0.10,
-        tx + radius * 0.10,
-        cy + radius * 0.16,
-        bottom.0,
-        bottom.1,
-    );
-    cr.curve_to(
-        tx - radius * 0.10,
-        cy + radius * 0.16,
-        tx - radius * 0.16,
-        cy + radius * 0.10,
-        left.0,
-        left.1,
-    );
-    cr.curve_to(
-        tx - radius * 0.16,
-        cy - radius * 0.10,
-        tx - radius * 0.10,
-        cy - radius * 0.16,
-        top.0,
-        top.1,
-    );
-    cr.close_path();
-    cr.fill().ok();
+    cr.stroke().ok();
 
-    // Dark eye at the centre of the star, with a bright ember point.
-    set_color(cr, accent.darken(0.90).with_alpha(0.95 * dim));
-    cr.arc(tx, cy, radius * 0.13, 0.0, TAU);
-    cr.fill().ok();
-    set_color(cr, accent.lighten(0.70).with_alpha(0.95 * dim));
-    cr.arc(tx, cy, radius * 0.05, 0.0, TAU);
+    // Vertex studs.
+    set_color(cr, accent.lighten(0.45).with_alpha(0.9 * dim));
+    for point in points {
+        cr.arc(point.0, point.1, 0.9, 0.0, TAU);
+        cr.fill().ok();
+    }
+
+    // Ember at the crossing.
+    set_color(
+        cr,
+        accent.lighten(0.55).with_alpha((0.70 + 0.30 * energy) * dim),
+    );
+    cr.arc(tx, cy, 1.2 + energy * 0.6, 0.0, TAU);
     cr.fill().ok();
 }
