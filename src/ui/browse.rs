@@ -262,6 +262,7 @@ pub fn build(
 
     let header = HeaderBar::new();
     header.add_css_class("jg-header");
+    crate::ui::window_controls::attach(&header, window);
 
     let sigil = Image::new();
     sigil.add_css_class("jg-sigil");

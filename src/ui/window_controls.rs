@@ -1,0 +1,85 @@
+use gtk::prelude::*;
+use gtk::{accessible, ApplicationWindow, Box as GtkBox, Button, HeaderBar, Orientation};
+
+/// Builds the GNOME/macOS-style circular window controls in the canonical
+/// close, minimize, maximize order.
+pub fn controls(window: &ApplicationWindow) -> GtkBox {
+    let box_ = GtkBox::new(Orientation::Horizontal, 4);
+    box_.add_css_class("jg-window-controls");
+    box_.set_valign(gtk::Align::Center);
+
+    let close = control_button("window-close-symbolic", "Close", "jg-window-control-close");
+    let minimize = control_button(
+        "window-minimize-symbolic",
+        "Minimize",
+        "jg-window-control-minimize",
+    );
+    let maximize = control_button(
+        "window-maximize-symbolic",
+        "Maximize",
+        "jg-window-control-maximize",
+    );
+
+    box_.append(&close);
+    box_.append(&minimize);
+    box_.append(&maximize);
+
+    {
+        let window = window.clone();
+        close.connect_clicked(move |_| window.close());
+    }
+    {
+        let window = window.clone();
+        minimize.connect_clicked(move |_| window.minimize());
+    }
+    {
+        let window = window.clone();
+        let maximize = maximize.clone();
+        maximize.connect_clicked(move |_| {
+            if window.is_maximized() {
+                window.unmaximize();
+            } else {
+                window.maximize();
+            }
+        });
+    }
+    set_maximize_state(&maximize, window.is_maximized());
+    {
+        let maximize = maximize.clone();
+        window.connect_maximized_notify(move |window| {
+            set_maximize_state(&maximize, window.is_maximized());
+        });
+    }
+
+    box_
+}
+
+/// Replaces the built-in title buttons on a header bar with the custom
+/// circular controls on the leading side.
+pub fn attach(header: &HeaderBar, window: &ApplicationWindow) {
+    header.set_show_title_buttons(false);
+    let box_ = controls(window);
+    header.pack_start(&box_);
+}
+
+fn control_button(icon_name: &str, label: &str, class: &str) -> Button {
+    let button = Button::builder()
+        .icon_name(icon_name)
+        .tooltip_text(label)
+        .build();
+    button.add_css_class("jg-window-control");
+    button.add_css_class(class);
+    button.update_property(&[accessible::Property::Label(label)]);
+    button
+}
+
+fn set_maximize_state(button: &Button, maximized: bool) {
+    let (icon, label) = if maximized {
+        ("window-restore-symbolic", "Restore")
+    } else {
+        ("window-maximize-symbolic", "Maximize")
+    };
+    button.set_icon_name(icon);
+    button.set_tooltip_text(Some(label));
+    button.update_property(&[accessible::Property::Label(label)]);
+}

@@ -14,7 +14,8 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{
-    Align, Application, ApplicationWindow, Box as GtkBox, Button, Label, Orientation, Overlay,
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, HeaderBar, Label, Orientation,
+    Overlay,
 };
 
 use crate::config::Session;
@@ -44,7 +45,13 @@ impl Shell {
         let Some(window) = self.window.upgrade() else {
             return;
         };
-        window.set_titlebar(None::<&gtk::Widget>);
+        let header = HeaderBar::new();
+        header.add_css_class("jg-header");
+        crate::ui::window_controls::attach(&header, &window);
+        let title = Label::new(Some("Jellygala"));
+        title.add_css_class("jg-header-title");
+        header.set_title_widget(Some(&title));
+        window.set_titlebar(Some(&header));
         let weak = Rc::downgrade(self);
         let page = login::build(message, &self.manager, move |session| {
             if let Some(shell) = weak.upgrade() {

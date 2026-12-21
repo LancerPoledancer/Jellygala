@@ -42,6 +42,12 @@ window.jg-window {
   --jg-frame-width: 12px;
   --jg-row-radius: 8px;
   --jg-panel-padding: 14px;
+  --jg-control-bg: rgba(255, 255, 255, 0.09);
+  --jg-control-bg-hover: rgba(255, 255, 255, 0.17);
+  --jg-control-bg-active: rgba(255, 255, 255, 0.24);
+  --jg-control-fg: #c4cad4;
+  --jg-control-close-hover: #c93c45;
+  --jg-control-close-fg: #ffffff;
 
   background-color: var(--jg-bg);
   color: var(--jg-text);
@@ -65,6 +71,12 @@ window.jg-window.jg-theme-light {
   --jg-accent-ink: #ffffff;
   --jg-danger: #b02a37;
   --jg-success: #1f7a5c;
+  --jg-control-bg: rgba(20, 28, 40, 0.08);
+  --jg-control-bg-hover: rgba(20, 28, 40, 0.15);
+  --jg-control-bg-active: rgba(20, 28, 40, 0.22);
+  --jg-control-fg: #4c5667;
+  --jg-control-close-hover: #b02a37;
+  --jg-control-close-fg: #ffffff;
 }
 
 /* ---------- Shell ---------- */
@@ -88,10 +100,54 @@ headerbar.jg-header {
   color: var(--jg-text);
 }
 
-headerbar.jg-header windowcontrols button {
+.jg-window-controls {
+  padding: 0;
+  margin-left: 10px;
+}
+
+button.jg-window-control {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  margin: 0;
+  border: none;
   border-radius: 999px;
-  min-width: 24px;
-  min-height: 24px;
+  background-color: var(--jg-control-bg);
+  background-image: none;
+  color: var(--jg-control-fg);
+  box-shadow: none;
+  -gtk-icon-size: 13px;
+}
+
+button.jg-window-control:hover {
+  background-color: var(--jg-control-bg-hover);
+  color: var(--jg-text);
+}
+
+button.jg-window-control:active {
+  background-color: var(--jg-control-bg-active);
+}
+
+button.jg-window-control:focus-visible {
+  box-shadow: 0 0 0 2px var(--jg-accent);
+}
+
+button.jg-window-control-close:hover {
+  background-color: var(--jg-control-close-hover);
+  color: var(--jg-control-close-fg);
+}
+
+button.jg-window-control-close:active {
+  background-color: var(--jg-control-close-hover);
+  color: var(--jg-control-close-fg);
+}
+
+.jg-header-title {
+  font-family: var(--jg-font-label);
+  font-size: 12px;
+  letter-spacing: var(--jg-label-spacing);
+  text-transform: var(--jg-label-transform);
+  color: var(--jg-muted);
 }
 
 .jg-brand {
