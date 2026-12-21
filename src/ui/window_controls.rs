@@ -1,23 +1,36 @@
 use gtk4::prelude::*;
-use gtk4::{accessible, ApplicationWindow, Box as GtkBox, Button, HeaderBar, Orientation};
+use gtk4::{
+    accessible, ApplicationWindow, Box as GtkBox, Button, HeaderBar, Image, Orientation,
+};
 
 /// Builds the GNOME/macOS-style circular window controls in the canonical
 /// close, minimize, maximize order.
+///
+/// The glyphs are plain `GtkImage`s with per-symbol CSS classes
+/// (`jg-window-glyph-close`, `-minimize`, `-maximize`), so size, colour, and
+/// optical offsets are all controlled from the skin stylesheet.
 pub fn controls(window: &ApplicationWindow) -> GtkBox {
     let box_ = GtkBox::new(Orientation::Horizontal, 4);
     box_.add_css_class("jg-window-controls");
     box_.set_valign(gtk4::Align::Center);
 
-    let close = control_button("window-close-symbolic", "Close", "jg-window-control-close");
+    let close = control_button(
+        "window-close-symbolic",
+        "Close",
+        "jg-window-control-close",
+        "jg-window-glyph-close",
+    );
     let minimize = control_button(
         "window-minimize-symbolic",
         "Minimize",
         "jg-window-control-minimize",
+        "jg-window-glyph-minimize",
     );
     let maximize = control_button(
         "window-maximize-symbolic",
         "Maximize",
         "jg-window-control-maximize",
+        "jg-window-glyph-maximize",
     );
 
     box_.append(&close);
@@ -34,7 +47,6 @@ pub fn controls(window: &ApplicationWindow) -> GtkBox {
     }
     {
         let window = window.clone();
-        let maximize = maximize.clone();
         maximize.connect_clicked(move |_| {
             if window.is_maximized() {
                 window.unmaximize();
@@ -62,14 +74,17 @@ pub fn attach(header: &HeaderBar, window: &ApplicationWindow) {
     header.pack_start(&box_);
 }
 
-fn control_button(icon_name: &str, label: &str, class: &str) -> Button {
-    let button = Button::builder()
-        .icon_name(icon_name)
-        .tooltip_text(label)
-        .build();
+fn control_button(icon_name: &str, label: &str, class: &str, glyph_class: &str) -> Button {
+    let button = Button::new();
     button.add_css_class("jg-window-control");
     button.add_css_class(class);
+    button.set_tooltip_text(Some(label));
     button.update_property(&[accessible::Property::Label(label)]);
+
+    let icon = Image::from_icon_name(icon_name);
+    icon.add_css_class("jg-window-glyph");
+    icon.add_css_class(glyph_class);
+    button.set_child(Some(&icon));
     button
 }
 
@@ -79,7 +94,12 @@ fn set_maximize_state(button: &Button, maximized: bool) {
     } else {
         ("window-maximize-symbolic", "Maximize")
     };
-    button.set_icon_name(icon);
+    if let Some(image) = button
+        .child()
+        .and_then(|child| child.downcast::<Image>().ok())
+    {
+        image.set_icon_name(Some(icon));
+    }
     button.set_tooltip_text(Some(label));
     button.update_property(&[accessible::Property::Label(label)]);
 }

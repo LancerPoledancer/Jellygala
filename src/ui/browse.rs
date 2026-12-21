@@ -224,7 +224,6 @@ pub fn build(
         client.clone(),
         on_logout.clone(),
         notice.clone(),
-        search.clone(),
     );
     navigator.set_sidebar(&sidebar);
 

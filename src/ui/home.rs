@@ -10,8 +10,8 @@ use gtk4::{Box as GtkBox, Label, Orientation, PolicyType, ScrolledWindow};
 use crate::jellyfin::api::{self, Album, Track};
 use crate::jellyfin::client::Unauthorized;
 use crate::ui::components::{
-    self, album_card, album_ref_card, build_track_list, hscroll, link_button, section_header,
-    TrackListOptions,
+    self, album_card, album_ref_card, build_track_list, hscroll, link_button,
+    linked_section_header, TrackListOptions,
 };
 use crate::ui::nav::{Route, Section, UiContext};
 use crate::ui::{spawn_task};
@@ -97,13 +97,13 @@ fn build_sections(
 ) {
     // ----- Recently Played -----
     let recent_albums = components::unique_recent_albums(&recent_tracks, 12);
-    let (header, _) = section_header("Recently Played", None);
-    header.append(&link_button(
+    let (header, _) = linked_section_header(
         ctx,
-        "See all",
+        "Recently Played",
+        None,
         Route::RecentlyPlayed,
         Section::RecentlyPlayed,
-    ));
+    );
     content.append(&header);
     if recent_albums.is_empty() {
         content.append(&empty_label("Nothing played yet. Start a record and it will appear here."));
@@ -117,13 +117,13 @@ fn build_sections(
     }
 
     // ----- Liked Albums -----
-    let (header, _) = section_header("Liked Albums", Some(fav_albums.len()));
-    header.append(&link_button(
+    let (header, _) = linked_section_header(
         ctx,
-        "See all",
+        "Liked Albums",
+        Some(fav_albums.len()),
         Route::LikedAlbums,
         Section::LikedAlbums,
-    ));
+    );
     content.append(&header);
     if fav_albums.is_empty() {
         content.append(&empty_label("No liked albums yet."));
@@ -138,13 +138,13 @@ fn build_sections(
 
     // ----- Liked Songs -----
     let total_liked = fav_tracks.len();
-    let (header, count_label) = section_header("Liked Songs", Some(total_liked));
-    header.append(&link_button(
+    let (header, count_label) = linked_section_header(
         ctx,
-        "See all",
+        "Liked Songs",
+        Some(total_liked),
         Route::LikedSongs,
         Section::LikedSongs,
-    ));
+    );
     content.append(&header);
     if fav_tracks.is_empty() {
         content.append(&empty_label("No liked songs yet. Tap a heart on any track."));

@@ -109,13 +109,38 @@ pub fn page_header(ctx: &UiContext, title: &str, subtitle: &str) -> PageHeader {
 }
 
 pub fn section_header(title: &str, count: Option<usize>) -> (GtkBox, Label) {
+    let title_label = Label::builder().label(title).xalign(0.0).build();
+    title_label.add_css_class("jg-section-title");
+    finish_section_header(&title_label, count)
+}
+
+/// Like [`section_header`], but the title itself is a button that navigates
+/// to `route`, replacing a separate "See all" link.
+pub fn linked_section_header(
+    ctx: &UiContext,
+    title: &str,
+    count: Option<usize>,
+    route: Route,
+    section: Section,
+) -> (GtkBox, Label) {
+    let title_button = Button::with_label(title);
+    title_button.add_css_class("jg-section-title");
+    title_button.add_css_class("jg-section-link");
+    title_button.set_halign(Align::Start);
+    title_button.set_valign(Align::Center);
+    {
+        let nav = ctx.nav.clone();
+        title_button.connect_clicked(move |_| nav.open_root(route.clone(), section.clone()));
+    }
+    finish_section_header(&title_button, count)
+}
+
+fn finish_section_header(title: &impl IsA<gtk4::Widget>, count: Option<usize>) -> (GtkBox, Label) {
     let row = GtkBox::new(Orientation::Horizontal, 8);
     row.add_css_class("jg-section-header");
     row.set_valign(Align::Center);
 
-    let title_label = Label::builder().label(title).xalign(0.0).build();
-    title_label.add_css_class("jg-section-title");
-    row.append(&title_label);
+    row.append(title);
 
     let count_label = Label::new(None);
     count_label.add_css_class("jg-section-count");

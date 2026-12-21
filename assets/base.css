@@ -493,6 +493,26 @@ button.jg-link {
   font-size: 12px;
 }
 
+/* Section titles that double as navigation ("Recently Played", ...). */
+button.jg-section-link {
+  padding: 0;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: var(--jg-text);
+}
+
+button.jg-section-link:hover {
+  color: var(--jg-accent-strong);
+}
+
+button.jg-section-link:active {
+  color: var(--jg-accent);
+}
+
 /* ---------- Arcane Sigil Sliders ---------- */
 /*
  * The stock GtkScale stays in the tree for pointer/keyboard input and

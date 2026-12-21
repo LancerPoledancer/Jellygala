@@ -6,7 +6,6 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{
     Box as GtkBox, Button, Entry, Image, Label, Orientation, PolicyType, Popover, ScrolledWindow,
-    SearchEntry,
 };
 
 use crate::jellyfin::api;
@@ -33,7 +32,6 @@ impl Sidebar {
         client: Client,
         on_logout: Rc<dyn Fn()>,
         notice: Notice,
-        search: SearchEntry,
     ) -> Rc<Self> {
         let root = GtkBox::new(Orientation::Vertical, 0);
         root.add_css_class("jg-sidebar");
@@ -45,7 +43,7 @@ impl Sidebar {
         root.set_vexpand(true);
         root.set_valign(gtk4::Align::Fill);
 
-        let (list, nav_buttons, playlist_box) = Self::nav_content(&nav, &search);
+        let (list, nav_buttons, playlist_box) = Self::nav_content(&nav);
         let scrolled = ScrolledWindow::new();
         scrolled.set_policy(PolicyType::Never, PolicyType::Automatic);
         scrolled.set_vexpand(true);
@@ -70,10 +68,7 @@ impl Sidebar {
         sidebar
     }
 
-    fn nav_content(
-        nav: &Rc<Navigator>,
-        search: &SearchEntry,
-    ) -> (GtkBox, Vec<(Section, Button)>, GtkBox) {
+    fn nav_content(nav: &Rc<Navigator>) -> (GtkBox, Vec<(Section, Button)>, GtkBox) {
         let list = GtkBox::new(Orientation::Vertical, 2);
         list.add_css_class("jg-sidebar-list");
         let mut buttons = Vec::new();
@@ -88,16 +83,6 @@ impl Sidebar {
         let home = Self::nav_button("go-home-symbolic", "Home", nav, Route::Home);
         buttons.push((Section::Home, home.clone()));
         list.append(&home);
-
-        let search_button = Self::nav_button("find-location-symbolic", "Search", nav, Route::Search);
-        {
-            let search = search.clone();
-            search_button.connect_clicked(move |_| {
-                search.grab_focus();
-            });
-        }
-        buttons.push((Section::Search, search_button.clone()));
-        list.append(&search_button);
 
         let recent = Self::nav_button(
             "document-open-recent-symbolic",
