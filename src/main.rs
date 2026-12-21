@@ -12,8 +12,8 @@ mod ui;
 
 use std::rc::Rc;
 
-use gtk::prelude::*;
-use gtk::{
+use gtk4::prelude::*;
+use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, HeaderBar, Label, Orientation,
     Overlay,
 };
@@ -34,7 +34,7 @@ struct Shell {
 }
 
 impl Shell {
-    fn set_page(&self, widget: &impl IsA<gtk::Widget>) {
+    fn set_page(&self, widget: &impl IsA<gtk4::Widget>) {
         while let Some(child) = self.page.first_child() {
             self.page.remove(&child);
         }
@@ -136,8 +136,8 @@ fn activate(app: &Application) {
     let window = ApplicationWindow::builder()
         .application(app)
         .title("Jellygala")
-        .default_width(1160)
-        .default_height(740)
+        .default_width(1240)
+        .default_height(780)
         .build();
     window.add_css_class("jg-window");
 

@@ -2,10 +2,17 @@ pub mod appearance;
 pub mod art;
 pub mod background;
 pub mod browse;
+pub mod components;
+pub mod home;
+pub mod library;
 pub mod login;
+pub mod nav;
 pub mod playback;
 pub mod queue;
+pub mod sidebar;
 pub mod sigil_slider;
+pub mod snapshots;
+pub mod turntable;
 pub mod window_controls;
 
 use std::cell::RefCell;
@@ -19,6 +26,9 @@ use crate::playback_controller::PlaybackSnapshot;
 
 /// Callback used to surface errors in the shell's banner.
 pub type Notice = Rc<dyn Fn(Option<&str>)>;
+
+/// Re-export the snapshots module's SnapshotBus for use in other modules.
+pub use snapshots::SnapshotBus;
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 
@@ -57,33 +67,4 @@ where
             on_done(result);
         }
     }));
-}
-
-/// Broadcasts playback snapshots to the transport bar, the queue ledger, and
-/// the row highlights.
-type Subscriber = Rc<dyn Fn(&PlaybackSnapshot)>;
-
-#[derive(Clone, Default)]
-pub struct SnapshotBus {
-    subscribers: Rc<RefCell<Vec<Subscriber>>>,
-}
-
-impl SnapshotBus {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn subscribe<F>(&self, subscriber: F)
-    where
-        F: Fn(&PlaybackSnapshot) + 'static,
-    {
-        self.subscribers.borrow_mut().push(Rc::new(subscriber));
-    }
-
-    pub fn emit(&self, snapshot: &PlaybackSnapshot) {
-        let subscribers = self.subscribers.borrow().clone();
-        for subscriber in subscribers {
-            subscriber(snapshot);
-        }
-    }
 }

@@ -188,6 +188,46 @@ impl Client {
             .send()
             .await
             .with_context(|| format!("request to {path} failed"))?;
+        self.finish_no_content(path, response).await
+    }
+
+    /// POSTs without a request body, passing query parameters.
+    pub async fn post_no_content_query(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<()> {
+        let url = format!("{}{}", self.base_url, path);
+        let mut request = self.http.post(&url);
+        if !query.is_empty() {
+            request = request.query(query);
+        }
+        let response = request
+            .send()
+            .await
+            .with_context(|| format!("request to {path} failed"))?;
+        self.finish_no_content(path, response).await
+    }
+
+    /// Sends an empty DELETE request with query parameters.
+    pub async fn delete_no_content(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<()> {
+        let url = format!("{}{}", self.base_url, path);
+        let mut request = self.http.delete(&url);
+        if !query.is_empty() {
+            request = request.query(query);
+        }
+        let response = request
+            .send()
+            .await
+            .with_context(|| format!("request to {path} failed"))?;
+        self.finish_no_content(path, response).await
+    }
+
+    async fn finish_no_content(&self, path: &str, response: reqwest::Response) -> Result<()> {
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
             return Err(Unauthorized.into());

@@ -20,7 +20,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use gtk::prelude::*;
+use gtk4::prelude::*;
 use serde::Deserialize;
 
 use crate::config::{self, Settings, ThemeMode};
@@ -28,8 +28,8 @@ use crate::theme::{self, ResolvedTheme, SystemTheme};
 
 pub const FALLBACK_SKIN: &str = "deco";
 
-const SKIN_PROVIDER_PRIORITY: u32 = gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1;
-const CUSTOM_PROVIDER_PRIORITY: u32 = gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2;
+const SKIN_PROVIDER_PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1;
+const CUSTOM_PROVIDER_PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 2;
 
 // ---------- Manifest ----------
 
@@ -397,29 +397,29 @@ struct State {
     active: Skin,
     theme: ResolvedTheme,
     skins: Vec<Skin>,
-    skin_provider: Option<gtk::CssProvider>,
-    custom_provider: Option<gtk::CssProvider>,
+    skin_provider: Option<gtk4::CssProvider>,
+    custom_provider: Option<gtk4::CssProvider>,
 }
 
 type SkinListener = Rc<dyn Fn(&SkinState)>;
 type NoticeHandler = Rc<dyn Fn(Option<&str>)>;
 
 pub struct SkinManager {
-    window: gtk::ApplicationWindow,
-    display: gtk::gdk::Display,
+    window: gtk4::ApplicationWindow,
+    display: gtk4::gdk::Display,
     builtin_root: PathBuf,
     user_root: PathBuf,
     state: RefCell<State>,
     settings: RefCell<Settings>,
     system: SystemTheme,
-    monitors: RefCell<Vec<gtk::gio::FileMonitor>>,
+    monitors: RefCell<Vec<gtk4::gio::FileMonitor>>,
     pending_reload: RefCell<Option<glib::SourceId>>,
     listeners: RefCell<Vec<SkinListener>>,
     on_notice: RefCell<Option<NoticeHandler>>,
 }
 
 impl SkinManager {
-    pub fn new(window: &gtk::ApplicationWindow, builtin_root: PathBuf) -> Result<Rc<Self>> {
+    pub fn new(window: &gtk4::ApplicationWindow, builtin_root: PathBuf) -> Result<Rc<Self>> {
         let config_dir = config::config_dir();
         fs::create_dir_all(&config_dir)
             .with_context(|| format!("creating {}", config_dir.display()))?;
@@ -437,13 +437,13 @@ impl SkinManager {
             .cloned()
             .ok_or_else(|| anyhow!("no usable skins were found"))?;
 
-        let base_provider = gtk::CssProvider::new();
+        let base_provider = gtk4::CssProvider::new();
         let base_path = crate::assets::base_css_path(&builtin_root);
         base_provider.load_from_path(&base_path);
-        gtk::style_context_add_provider_for_display(
+        gtk4::style_context_add_provider_for_display(
             &WidgetExt::display(window),
             &base_provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
 
         let system = SystemTheme::new();
@@ -586,9 +586,9 @@ impl SkinManager {
             )));
             return;
         }
-        let uri = gtk::gio::File::for_path(&self.user_root).uri();
+        let uri = gtk4::gio::File::for_path(&self.user_root).uri();
         if let Err(err) =
-            gtk::gio::AppInfo::launch_default_for_uri(&uri, None::<&gtk::gio::AppLaunchContext>)
+            gtk4::gio::AppInfo::launch_default_for_uri(&uri, None::<&gtk4::gio::AppLaunchContext>)
         {
             self.notify(Some(&format!("Could not open the skins folder: {err}")));
         }
@@ -618,7 +618,7 @@ impl SkinManager {
         });
 
         let weak = Rc::downgrade(self);
-        if let Some(gtk_settings) = gtk::Settings::default() {
+        if let Some(gtk_settings) = gtk4::Settings::default() {
             gtk_settings.connect_notify_local(
                 Some("gtk-application-prefer-dark-theme"),
                 move |_, _| {
@@ -673,16 +673,16 @@ impl SkinManager {
             eprintln!("warning: no Pango font map; bundled fonts are unavailable");
         }
 
-        let provider = gtk::CssProvider::new();
+        let provider = gtk4::CssProvider::new();
         provider.load_from_path(skin.style_path());
 
         let display = self.display.clone();
         {
             let mut state = self.state.borrow_mut();
             if let Some(old) = state.skin_provider.take() {
-                gtk::style_context_remove_provider_for_display(&display, &old);
+                gtk4::style_context_remove_provider_for_display(&display, &old);
             }
-            gtk::style_context_add_provider_for_display(
+            gtk4::style_context_add_provider_for_display(
                 &display,
                 &provider,
                 SKIN_PROVIDER_PRIORITY,
@@ -726,13 +726,13 @@ impl SkinManager {
         if !path.is_file() {
             let mut state = self.state.borrow_mut();
             if let Some(old) = state.custom_provider.take() {
-                gtk::style_context_remove_provider_for_display(&self.display, &old);
+                gtk4::style_context_remove_provider_for_display(&self.display, &old);
             }
             return;
         }
 
         let errors = Rc::new(RefCell::new(Vec::new()));
-        let provider = gtk::CssProvider::new();
+        let provider = gtk4::CssProvider::new();
         {
             let errors = errors.clone();
             provider.connect_parsing_error(move |_, section, error| {
@@ -752,9 +752,9 @@ impl SkinManager {
 
         let mut state = self.state.borrow_mut();
         if let Some(old) = state.custom_provider.take() {
-            gtk::style_context_remove_provider_for_display(&self.display, &old);
+            gtk4::style_context_remove_provider_for_display(&self.display, &old);
         }
-        gtk::style_context_add_provider_for_display(
+        gtk4::style_context_add_provider_for_display(
             &self.display,
             &provider,
             CUSTOM_PROVIDER_PRIORITY,
@@ -773,10 +773,10 @@ impl SkinManager {
 
         self.monitors.borrow_mut().clear();
         for path in watches {
-            let file = gtk::gio::File::for_path(&path);
+            let file = gtk4::gio::File::for_path(&path);
             let monitor = match file.monitor_file(
-                gtk::gio::FileMonitorFlags::NONE,
-                None::<&gtk::gio::Cancellable>,
+                gtk4::gio::FileMonitorFlags::NONE,
+                None::<&gtk4::gio::Cancellable>,
             ) {
                 Ok(monitor) => monitor,
                 Err(err) => {
@@ -829,7 +829,7 @@ impl SkinManager {
     }
 }
 
-fn format_error(section: &gtk::CssSection, error: &glib::Error) -> String {
+fn format_error(section: &gtk4::CssSection, error: &glib::Error) -> String {
     let location = section.start_location();
     let location = format!("{}:{}: ", location.lines() + 1, location.line_chars() + 1);
     format!("{location}{error}")
@@ -845,7 +845,7 @@ fn validate_stylesheet(skin: &Skin) -> Option<String> {
     };
 
     let errors = Rc::new(RefCell::new(Vec::new()));
-    let provider = gtk::CssProvider::new();
+    let provider = gtk4::CssProvider::new();
     {
         let errors = errors.clone();
         provider.connect_parsing_error(move |_, section, error| {
@@ -1044,7 +1044,7 @@ line = "#c9a45c"
     #[test]
     #[ignore = "initializes GTK; run alone with --ignored"]
     fn builtin_stylesheets_parse() {
-        gtk::init().expect("GTK must be available");
+        gtk4::init().expect("GTK must be available");
         let cases: [(&str, &str); 3] = [
             (
                 "base",
@@ -1055,7 +1055,7 @@ line = "#c9a45c"
         ];
         for (name, css) in cases {
             let errors = Rc::new(RefCell::new(Vec::new()));
-            let provider = gtk::CssProvider::new();
+            let provider = gtk4::CssProvider::new();
             {
                 let errors = errors.clone();
                 provider.connect_parsing_error(move |_, section, error| {
@@ -1069,7 +1069,7 @@ line = "#c9a45c"
 
         // Make sure the detection actually fires for a broken declaration.
         let errors = Rc::new(RefCell::new(Vec::new()));
-        let provider = gtk::CssProvider::new();
+        let provider = gtk4::CssProvider::new();
         {
             let errors = errors.clone();
             provider.connect_parsing_error(move |_, section, error| {

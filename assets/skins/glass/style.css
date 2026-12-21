@@ -433,3 +433,37 @@ popover.jg-menu checkbutton.jg-menu-check {
   letter-spacing: 0;
   text-transform: none;
 }
+
+/* ---------- Navigation and Home ---------- */
+
+.jg-sidebar {
+  background-color: rgba(255, 255, 255, 0.055);
+  border-right: 1px solid var(--jg-line);
+}
+
+.jg-theme-light .jg-sidebar {
+  background-color: rgba(255, 255, 255, 0.62);
+}
+
+entry.jg-sidebar-search {
+  border-radius: 14px;
+  border: 1px solid var(--jg-line-strong);
+  background-color: var(--jg-sunken);
+}
+
+button.jg-nav-btn {
+  border-radius: 12px;
+}
+
+.jg-turntable-panel {
+  padding: 16px 14px 18px 14px;
+}
+
+.jg-card-cover,
+.jg-hero-cover {
+  border-radius: 16px;
+}
+
+.jg-section-count {
+  border-radius: 999px;
+}

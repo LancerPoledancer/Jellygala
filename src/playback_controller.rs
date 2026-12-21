@@ -49,6 +49,21 @@ impl AlbumContext {
     }
 }
 
+/// Builds queue metadata from the track's own Jellyfin metadata. Used for
+/// mixed lists such as favorites, recent history, search, and playlists.
+pub fn track_info_from_track(track: &Track) -> TrackInfo {
+    TrackInfo {
+        track_id: track.id.clone(),
+        title: track.name.clone(),
+        artist: track.artist_name(),
+        album: track.album_name(),
+        album_id: track.album_id.clone(),
+        duration_secs: track.duration_secs(),
+        duration_ticks: track.run_time_ticks,
+        number: track.index_number,
+    }
+}
+
 /// Immutable view of the queue for UI refreshes.
 #[derive(Debug, Clone)]
 pub struct PlaybackSnapshot {
@@ -276,6 +291,36 @@ impl PlaybackController {
             queue.replace(entries, start);
         }
         self.play_current();
+    }
+
+    /// Replaces the queue with tracks from any albums (favorites, recent
+    /// history, search results, or playlists) and starts at `start`.
+    pub fn play_tracks(&self, tracks: &[Track], start: usize) {
+        let entries: Vec<TrackInfo> = tracks.iter().map(track_info_from_track).collect();
+        {
+            let mut queue = self.queue.borrow_mut();
+            queue.replace(entries, start);
+        }
+        self.play_current();
+    }
+
+    /// Appends tracks from any albums to the end of the queue.
+    pub fn add_tracks_to_queue(&self, tracks: &[Track]) {
+        {
+            let mut queue = self.queue.borrow_mut();
+            for track in tracks {
+                queue.append(track_info_from_track(track));
+            }
+        }
+        self.emit_change();
+    }
+
+    /// Inserts one track from any album directly after the current item.
+    pub fn play_next_track(&self, track: &Track) {
+        self.queue
+            .borrow_mut()
+            .insert_next(track_info_from_track(track));
+        self.emit_change();
     }
 
     /// Plays the current queue item, doing nothing when the queue is empty.

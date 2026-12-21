@@ -1,8 +1,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gtk::prelude::*;
-use gtk::{Align, Box as GtkBox, Button, Entry, Image, Label, Orientation, PasswordEntry, Spinner};
+use gtk4::prelude::*;
+use gtk4::{Align, Box as GtkBox, Button, Entry, Image, Label, Orientation, PasswordEntry, Spinner};
 
 use crate::config::Session;
 use crate::jellyfin::auth;
@@ -54,7 +54,7 @@ where
     let invite = Label::builder()
         .label("Present your credentials to be admitted.")
         .wrap(true)
-        .justify(gtk::Justification::Center)
+        .justify(gtk4::Justification::Center)
         .halign(Align::Center)
         .build();
     invite.add_css_class("jg-dim");
@@ -83,7 +83,7 @@ where
     let status_label = Label::builder()
         .label("")
         .wrap(true)
-        .justify(gtk::Justification::Center)
+        .justify(gtk4::Justification::Center)
         .visible(false)
         .build();
     status_label.add_css_class("jg-status");

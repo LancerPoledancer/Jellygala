@@ -1,12 +1,12 @@
-use gtk::prelude::*;
-use gtk::{accessible, ApplicationWindow, Box as GtkBox, Button, HeaderBar, Orientation};
+use gtk4::prelude::*;
+use gtk4::{accessible, ApplicationWindow, Box as GtkBox, Button, HeaderBar, Orientation};
 
 /// Builds the GNOME/macOS-style circular window controls in the canonical
 /// close, minimize, maximize order.
 pub fn controls(window: &ApplicationWindow) -> GtkBox {
     let box_ = GtkBox::new(Orientation::Horizontal, 4);
     box_.add_css_class("jg-window-controls");
-    box_.set_valign(gtk::Align::Center);
+    box_.set_valign(gtk4::Align::Center);
 
     let close = control_button("window-close-symbolic", "Close", "jg-window-control-close");
     let minimize = control_button(

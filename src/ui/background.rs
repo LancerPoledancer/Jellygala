@@ -11,20 +11,20 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gtk::prelude::*;
-use gtk::{cairo, glib};
+use gtk4::prelude::*;
+use gtk4::{cairo, glib};
 
 use crate::skin::{BackgroundKind, BackgroundStyle};
 
 pub struct Background {
-    pub widget: gtk::DrawingArea,
+    pub widget: gtk4::DrawingArea,
     style: Rc<RefCell<BackgroundStyle>>,
     phase: Rc<Cell<f64>>,
 }
 
 impl Background {
     pub fn new() -> Self {
-        let widget = gtk::DrawingArea::new();
+        let widget = gtk4::DrawingArea::new();
         widget.set_can_target(false);
         widget.set_hexpand(true);
         widget.set_vexpand(true);
@@ -86,7 +86,7 @@ impl Background {
                 if style.borrow().kind != BackgroundKind::Liquid {
                     return glib::ControlFlow::Continue;
                 }
-                let animations = gtk::Settings::default()
+                let animations = gtk4::Settings::default()
                     .map(|settings| settings.is_gtk_enable_animations())
                     .unwrap_or(true);
                 if animations {

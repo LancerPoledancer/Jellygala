@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
-use gtk::gdk::Texture;
-use gtk::glib;
+use gtk4::gdk::Texture;
+use gtk4::glib;
 
 use crate::jellyfin::client::Client;
 use crate::ui::spawn_task;

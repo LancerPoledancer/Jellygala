@@ -1,8 +1,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use gtk::prelude::*;
-use gtk::{Box as GtkBox, Button, CheckButton, Label, Orientation, Popover};
+use gtk4::prelude::*;
+use gtk4::{Box as GtkBox, Button, CheckButton, Label, Orientation, Popover};
 
 use crate::config::ThemeMode;
 use crate::skin::{SkinManager, SkinState};

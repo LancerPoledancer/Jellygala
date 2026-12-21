@@ -286,21 +286,67 @@ fn mock_handler(request: &Request) -> (u16, &'static str, Vec<u8>) {
             if !has_token_auth(request, TEST_TOKEN) {
                 return (401, JSON, Vec::new());
             }
-            match request.query("IncludeItemTypes").as_deref() {
-                Some("MusicAlbum") => (
-                    200,
-                    JSON,
-                    br#"{"Items":[{"Id":"album-1","Name":"Test Album","ProductionYear":2024}],"TotalRecordCount":1}"#
-                        .to_vec(),
-                ),
-                Some("Audio") => (
-                    200,
-                    JSON,
-                    br#"{"Items":[{"Id":"track-1","Name":"First Song","IndexNumber":1,"RunTimeTicks":1230000000,"Album":"Test Album"},{"Id":"track-2","Name":"Second Song","IndexNumber":2,"RunTimeTicks":1230000000,"Album":"Test Album"}],"TotalRecordCount":2}"#
-                        .to_vec(),
-                ),
-                _ => (200, JSON, br#"{"Items":[]}"#.to_vec()),
+            const FAVORITE_ALBUM: &[u8] = br#"{"Items":[{"Id":"album-1","Name":"Test Album","ProductionYear":2024,"AlbumArtist":"The Testers","Artists":["The Testers"],"UserData":{"IsFavorite":true}}],"TotalRecordCount":1}"#;
+            const TRACKS: &[u8] = br#"{"Items":[{"Id":"track-1","Name":"First Song","IndexNumber":1,"RunTimeTicks":1230000000,"Album":"Test Album","AlbumId":"album-1","AlbumArtist":"The Testers","Artists":["The Testers"],"Type":"Audio"},{"Id":"track-2","Name":"Second Song","IndexNumber":2,"RunTimeTicks":1230000000,"Album":"Test Album","AlbumId":"album-1","AlbumArtist":"The Testers","Artists":["The Testers"],"Type":"Audio"}],"TotalRecordCount":2}"#;
+            const FAVORITE_TRACKS: &[u8] = br#"{"Items":[{"Id":"track-1","Name":"First Song","IndexNumber":1,"RunTimeTicks":1230000000,"Album":"Test Album","AlbumId":"album-1","AlbumArtist":"The Testers","Artists":["The Testers"],"Type":"Audio","UserData":{"IsFavorite":true}}],"TotalRecordCount":1}"#;
+            const RECENT_TRACKS: &[u8] = br#"{"Items":[{"Id":"track-2","Name":"Second Song","IndexNumber":2,"RunTimeTicks":1230000000,"Album":"Test Album","AlbumId":"album-1","AlbumArtist":"The Testers","Artists":["The Testers"],"Type":"Audio","UserData":{"IsFavorite":false,"PlayCount":3,"LastPlayedDate":"2026-01-01T00:00:00Z"}}],"TotalRecordCount":1}"#;
+            const PLAYLISTS: &[u8] = br#"{"Items":[{"Id":"playlist-1","Name":"Road Trip","ChildCount":2,"MediaType":"Audio"}],"TotalRecordCount":1}"#;
+
+            let item_type = request.query("IncludeItemTypes").unwrap_or_default();
+            let filters = request.query("Filters").unwrap_or_default();
+            let sort_by = request.query("SortBy").unwrap_or_default();
+            let search = request.query("SearchTerm");
+            let body: Vec<u8> = if search.is_some() {
+                match item_type.as_str() {
+                    "MusicArtist" => {
+                        br#"{"Items":[{"Id":"artist-1","Name":"The Testers"}]}"#.to_vec()
+                    }
+                    "MusicAlbum" => {
+                        br#"{"Items":[{"Id":"album-1","Name":"Test Album","ProductionYear":2024,"AlbumArtist":"The Testers","Artists":["The Testers"],"UserData":{"IsFavorite":true}}]}"#.to_vec()
+                    }
+                    "Audio" => {
+                        br#"{"Items":[{"Id":"track-1","Name":"First Song","IndexNumber":1,"RunTimeTicks":1230000000,"Album":"Test Album","AlbumId":"album-1","AlbumArtist":"The Testers","Artists":["The Testers"],"Type":"Audio"}]}"#.to_vec()
+                    }
+                    "Playlist" => PLAYLISTS.to_vec(),
+                    _ => br#"{"Items":[]}"#.to_vec(),
+                }
+            } else if filters == "IsFavorite" && item_type == "MusicAlbum" {
+                FAVORITE_ALBUM.to_vec()
+            } else if filters == "IsFavorite" && item_type == "Audio" {
+                FAVORITE_TRACKS.to_vec()
+            } else if sort_by == "DatePlayed" && item_type == "Audio" {
+                RECENT_TRACKS.to_vec()
+            } else {
+                match item_type.as_str() {
+                    "MusicAlbum" => {
+                        br#"{"Items":[{"Id":"album-1","Name":"Test Album","ProductionYear":2024,"AlbumArtist":"The Testers","Artists":["The Testers"]}],"TotalRecordCount":1}"#.to_vec()
+                    }
+                    "Audio" => TRACKS.to_vec(),
+                    "Playlist" => PLAYLISTS.to_vec(),
+                    _ => br#"{"Items":[]}"#.to_vec(),
+                }
+            };
+            (200, JSON, body)
+        }
+        ("GET", "/Users/user-1/Items/album-1") => {
+            if !has_token_auth(request, TEST_TOKEN) {
+                return (401, JSON, Vec::new());
             }
+            (
+                200,
+                JSON,
+                br#"{"Id":"album-1","Name":"Test Album","ProductionYear":2024,"AlbumArtist":"The Testers","Artists":["The Testers"],"UserData":{"IsFavorite":true}}"#.to_vec(),
+            )
+        }
+        ("GET", "/Playlists/playlist-1/Items") => {
+            if !has_token_auth(request, TEST_TOKEN) {
+                return (401, JSON, Vec::new());
+            }
+            (
+                200,
+                JSON,
+                br#"{"Items":[{"Id":"track-1","Name":"First Song","IndexNumber":1,"RunTimeTicks":1230000000,"Album":"Test Album","AlbumId":"album-1","AlbumArtist":"The Testers","Artists":["The Testers"],"Type":"Audio"},{"Id":"folder-1","Name":"Interlude","Type":"Folder"}]}"#.to_vec(),
+            )
         }
         ("GET", "/Items/album-1/Images/Primary") => {
             if !has_token_auth(request, TEST_TOKEN) {
@@ -311,6 +357,14 @@ fn mock_handler(request: &Request) -> (u16, &'static str, Vec<u8>) {
         ("POST", "/Sessions/Playing")
         | ("POST", "/Sessions/Playing/Progress")
         | ("POST", "/Sessions/Playing/Stopped") => {
+            if !has_token_auth(request, TEST_TOKEN) {
+                return (401, JSON, Vec::new());
+            }
+            (204, JSON, Vec::new())
+        }
+        _ if (request.method == "POST" || request.method == "DELETE")
+            && path.starts_with("/UserFavoriteItems/") =>
+        {
             if !has_token_auth(request, TEST_TOKEN) {
                 return (401, JSON, Vec::new());
             }
@@ -397,7 +451,7 @@ fn live_login_against_real_server() {
 #[test]
 fn album_art_bytes_decode_to_a_texture() {
     let bytes = glib::Bytes::from_owned(PNG_1X1.to_vec());
-    let result = gtk::gdk::Texture::from_bytes(&bytes);
+    let result = gtk4::gdk::Texture::from_bytes(&bytes);
     assert!(
         result.is_ok(),
         "album art response should decode as a GDK texture: {:?}",
@@ -488,6 +542,125 @@ fn browse_endpoints_and_token_auth() {
         tracks_request.query("SortBy").as_deref(),
         Some("IndexNumber,SortName")
     );
+}
+
+#[test]
+fn favorites_recent_search_playlists_and_toggles() {
+    let server = MockServer::start(mock_handler);
+    let session = Session {
+        server_url: server.base_url(),
+        access_token: TEST_TOKEN.to_string(),
+        user_id: "user-1".to_string(),
+        server_id: "srv-1".to_string(),
+        username: "alice".to_string(),
+    };
+    let client = Client::from_session(&session).unwrap();
+
+    let albums = block_on(api::get_favorite_albums(&client)).expect("favorite albums");
+    assert_eq!(albums.len(), 1);
+    assert_eq!(albums[0].id, "album-1");
+    assert_eq!(albums[0].artist_name(), "The Testers");
+    assert!(albums[0].is_favorite());
+
+    let album = block_on(api::get_album(&client, "album-1")).expect("album detail");
+    assert_eq!(album.name, "Test Album");
+    assert!(album.is_favorite());
+    assert_eq!(album.artist_name(), "The Testers");
+
+    let tracks = block_on(api::get_favorite_tracks(&client)).expect("favorite tracks");
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].id, "track-1");
+    assert!(tracks[0].is_favorite());
+    assert_eq!(tracks[0].album_id.as_deref(), Some("album-1"));
+    assert_eq!(tracks[0].artist_name(), "The Testers");
+    assert_eq!(tracks[0].album_name(), "Test Album");
+
+    let recent = block_on(api::get_recently_played_tracks(&client, 25)).expect("recent tracks");
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].id, "track-2");
+
+    let playlists = block_on(api::get_playlists(&client)).expect("playlists");
+    assert_eq!(playlists.len(), 1);
+    assert_eq!(playlists[0].id, "playlist-1");
+    assert_eq!(playlists[0].name, "Road Trip");
+    assert_eq!(playlists[0].child_count, Some(2));
+
+    let items =
+        block_on(api::get_playlist_items(&client, "playlist-1")).expect("playlist items");
+    assert_eq!(items.len(), 1, "non-audio playlist entries are ignored");
+    assert_eq!(items[0].id, "track-1");
+
+    let results = block_on(api::search(&client, "test")).expect("search");
+    assert_eq!(results.artists.len(), 1);
+    assert_eq!(results.albums.len(), 1);
+    assert_eq!(results.tracks.len(), 1);
+    assert_eq!(results.playlists.len(), 1);
+    assert_eq!(results.tracks[0].album_id.as_deref(), Some("album-1"));
+
+    block_on(api::set_favorite(&client, "track-1", true)).expect("favorite");
+    block_on(api::set_favorite(&client, "track-1", false)).expect("unfavorite");
+
+    let requests = server.requests();
+
+    let favorite_albums_request = requests
+        .iter()
+        .find(|request| {
+            request.path() == "/Items"
+                && request.query("IncludeItemTypes").as_deref() == Some("MusicAlbum")
+                && request.query("Filters").as_deref() == Some("IsFavorite")
+        })
+        .expect("favorite albums request");
+    assert_eq!(favorite_albums_request.query("Recursive").as_deref(), Some("true"));
+    assert_eq!(favorite_albums_request.query("UserId").as_deref(), Some("user-1"));
+
+    let recent_request = requests
+        .iter()
+        .find(|request| {
+            request.path() == "/Items"
+                && request.query("SortBy").as_deref() == Some("DatePlayed")
+        })
+        .expect("recent tracks request");
+    assert_eq!(recent_request.query("Filters").as_deref(), Some("IsPlayed"));
+    assert_eq!(recent_request.query("SortOrder").as_deref(), Some("Descending"));
+    assert_eq!(recent_request.query("Limit").as_deref(), Some("25"));
+
+    let playlist_request = requests
+        .iter()
+        .find(|request| {
+            request.path() == "/Items"
+                && request.query("IncludeItemTypes").as_deref() == Some("Playlist")
+                && request.query("SearchTerm").is_none()
+        })
+        .expect("playlists request");
+    assert_eq!(playlist_request.query("Recursive").as_deref(), Some("true"));
+
+    for item_type in ["MusicArtist", "MusicAlbum", "Audio", "Playlist"] {
+        let search_request = requests
+            .iter()
+            .find(|request| {
+                request.path() == "/Items"
+                    && request.query("SearchTerm").as_deref() == Some("test")
+                    && request.query("IncludeItemTypes").as_deref() == Some(item_type)
+            })
+            .unwrap_or_else(|| panic!("search request for {item_type}"));
+        assert!(has_token_auth(search_request, TEST_TOKEN));
+    }
+
+    let favorite_post = requests
+        .iter()
+        .find(|request| request.method == "POST" && request.path() == "/UserFavoriteItems/track-1")
+        .expect("favorite POST");
+    assert_eq!(favorite_post.query("UserId").as_deref(), Some("user-1"));
+    assert!(has_token_auth(favorite_post, TEST_TOKEN));
+
+    let favorite_delete = requests
+        .iter()
+        .find(|request| {
+            request.method == "DELETE" && request.path() == "/UserFavoriteItems/track-1"
+        })
+        .expect("unfavorite DELETE");
+    assert_eq!(favorite_delete.query("UserId").as_deref(), Some("user-1"));
+    assert!(has_token_auth(favorite_delete, TEST_TOKEN));
 }
 
 #[test]
@@ -643,6 +816,11 @@ fn controller_advances_to_the_next_track_on_eos() {
             index_number: Some(1),
             run_time_ticks: Some(1_500_000_000),
             album: Some("Test Album".to_string()),
+            album_id: Some("album-1".to_string()),
+            album_artist: Some("The Testers".to_string()),
+            artists: vec!["The Testers".to_string()],
+            user_data: api::UserData::default(),
+            item_type: Some("Audio".to_string()),
         },
         api::Track {
             id: "track-2".to_string(),
@@ -650,6 +828,11 @@ fn controller_advances_to_the_next_track_on_eos() {
             index_number: Some(2),
             run_time_ticks: Some(1_500_000_000),
             album: Some("Test Album".to_string()),
+            album_id: Some("album-1".to_string()),
+            album_artist: Some("The Testers".to_string()),
+            artists: vec!["The Testers".to_string()],
+            user_data: api::UserData::default(),
+            item_type: Some("Audio".to_string()),
         },
     ];
     let album = AlbumContext {
@@ -694,6 +877,72 @@ fn controller_advances_to_the_next_track_on_eos() {
 }
 
 #[test]
+fn mixed_track_queue_keeps_per_track_album_context() {
+    let _audio = audio_test_guard();
+    let _ = gstreamer::init();
+    let server = MockServer::start(mock_handler);
+    let session = Session {
+        server_url: server.base_url(),
+        access_token: TEST_TOKEN.to_string(),
+        user_id: "user-1".to_string(),
+        server_id: "srv-1".to_string(),
+        username: "alice".to_string(),
+    };
+    let tracks = vec![
+        api::Track {
+            id: "track-1".to_string(),
+            name: "First Song".to_string(),
+            index_number: Some(1),
+            run_time_ticks: Some(1_500_000_000),
+            album: Some("Album A".to_string()),
+            album_id: Some("album-a".to_string()),
+            album_artist: Some("Artist A".to_string()),
+            artists: vec!["Artist A".to_string()],
+            user_data: api::UserData::default(),
+            item_type: Some("Audio".to_string()),
+        },
+        api::Track {
+            id: "track-2".to_string(),
+            name: "Second Song".to_string(),
+            index_number: Some(2),
+            run_time_ticks: Some(1_500_000_000),
+            album: Some("Album B".to_string()),
+            album_id: Some("album-b".to_string()),
+            album_artist: Some("Artist B".to_string()),
+            artists: vec!["Artist B".to_string()],
+            user_data: api::UserData::default(),
+            item_type: Some("Audio".to_string()),
+        },
+    ];
+    let client = Client::from_session(&session).unwrap();
+    let player = Rc::new(Player::new().expect("create player"));
+    let controller = Rc::new(PlaybackController::new(player, client));
+    controller.install();
+
+    controller.play_tracks(&tracks, 1);
+    let snapshot = controller.snapshot();
+    assert_eq!(snapshot.current, Some(1));
+    assert_eq!(snapshot.items.len(), 2);
+    assert_eq!(snapshot.items[0].track.album_id.as_deref(), Some("album-a"));
+    assert_eq!(snapshot.items[0].track.artist, "Artist A");
+    assert_eq!(snapshot.items[0].track.album, "Album A");
+    assert_eq!(snapshot.items[1].track.album_id.as_deref(), Some("album-b"));
+    assert_eq!(snapshot.items[1].track.artist, "Artist B");
+    assert_eq!(snapshot.items[1].track.album, "Album B");
+
+    controller.add_tracks_to_queue(std::slice::from_ref(&tracks[0]));
+    assert_eq!(controller.snapshot().items.len(), 3);
+    assert_eq!(
+        controller.snapshot().items[2].track.album_id.as_deref(),
+        Some("album-a")
+    );
+
+    controller.play_next_track(&tracks[1]);
+    assert_eq!(controller.snapshot().items.len(), 4);
+    controller.stop();
+}
+
+#[test]
 fn controller_reports_playback_and_scrobbles_completed_tracks() {
     let _audio = audio_test_guard();
     let _ = gstreamer::init();
@@ -712,6 +961,11 @@ fn controller_reports_playback_and_scrobbles_completed_tracks() {
             index_number: Some(1),
             run_time_ticks: Some(1_500_000_000),
             album: Some("Test Album".to_string()),
+            album_id: Some("album-1".to_string()),
+            album_artist: Some("The Testers".to_string()),
+            artists: vec!["The Testers".to_string()],
+            user_data: api::UserData::default(),
+            item_type: Some("Audio".to_string()),
         },
         api::Track {
             id: "track-2".to_string(),
@@ -719,6 +973,11 @@ fn controller_reports_playback_and_scrobbles_completed_tracks() {
             index_number: Some(2),
             run_time_ticks: Some(1_500_000_000),
             album: Some("Test Album".to_string()),
+            album_id: Some("album-1".to_string()),
+            album_artist: Some("The Testers".to_string()),
+            artists: vec!["The Testers".to_string()],
+            user_data: api::UserData::default(),
+            item_type: Some("Audio".to_string()),
         },
     ];
     let album = AlbumContext {

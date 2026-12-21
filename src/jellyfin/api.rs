@@ -3,6 +3,19 @@ use serde::{Deserialize, Serialize};
 
 use super::client::Client;
 
+/// Per-user metadata returned by Jellyfin when `EnableUserData` is active
+/// (the default for item queries).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct UserData {
+    #[serde(default)]
+    pub is_favorite: bool,
+    #[serde(default)]
+    pub play_count: Option<u32>,
+    #[serde(default)]
+    pub last_played_date: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct Artist {
@@ -19,6 +32,48 @@ pub struct Album {
     pub name: String,
     #[serde(default)]
     pub production_year: Option<i32>,
+    #[serde(default)]
+    pub album_artist: Option<String>,
+    #[serde(default)]
+    pub artists: Vec<String>,
+    #[serde(default)]
+    pub user_data: UserData,
+}
+
+impl Album {
+    pub fn artist_name(&self) -> String {
+        if let Some(artist) = self
+            .album_artist
+            .as_deref()
+            .filter(|artist| !artist.trim().is_empty())
+        {
+            return artist.to_string();
+        }
+        if let Some(artist) = self
+            .artists
+            .iter()
+            .find(|artist| !artist.trim().is_empty())
+        {
+            return artist.clone();
+        }
+        "Unknown Artist".to_string()
+    }
+
+    pub fn is_favorite(&self) -> bool {
+        self.user_data.is_favorite
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Playlist {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub child_count: Option<u32>,
+    #[serde(default)]
+    pub media_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -33,13 +88,60 @@ pub struct Track {
     pub run_time_ticks: Option<u64>,
     #[serde(default)]
     pub album: Option<String>,
+    #[serde(default)]
+    pub album_id: Option<String>,
+    #[serde(default)]
+    pub album_artist: Option<String>,
+    #[serde(default)]
+    pub artists: Vec<String>,
+    #[serde(default)]
+    pub user_data: UserData,
+    #[serde(rename = "Type", default)]
+    pub item_type: Option<String>,
 }
 
 impl Track {
-    #[allow(dead_code)]
     pub fn duration_secs(&self) -> Option<u64> {
         self.run_time_ticks.map(|ticks| ticks / 10_000_000)
     }
+
+    pub fn artist_name(&self) -> String {
+        if let Some(artist) = self
+            .album_artist
+            .as_deref()
+            .filter(|artist| !artist.trim().is_empty())
+        {
+            return artist.to_string();
+        }
+        if let Some(artist) = self
+            .artists
+            .iter()
+            .find(|artist| !artist.trim().is_empty())
+        {
+            return artist.clone();
+        }
+        "Unknown Artist".to_string()
+    }
+
+    pub fn album_name(&self) -> String {
+        self.album
+            .as_deref()
+            .filter(|album| !album.trim().is_empty())
+            .unwrap_or("Unknown Album")
+            .to_string()
+    }
+
+    pub fn is_favorite(&self) -> bool {
+        self.user_data.is_favorite
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SearchResults {
+    pub artists: Vec<Artist>,
+    pub albums: Vec<Album>,
+    pub tracks: Vec<Track>,
+    pub playlists: Vec<Playlist>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -89,6 +191,147 @@ pub async fn get_tracks(client: &Client, album_id: &str) -> Result<Vec<Track>> {
     ];
     let result: QueryResult<Track> = client.get_json("/Items", &query).await?;
     Ok(result.items)
+}
+
+/// `GET /Users/{userId}/Items/{itemId}` for album metadata (including favorites).
+pub async fn get_album(client: &Client, album_id: &str) -> Result<Album> {
+    let path = format!("/Users/{}/Items/{album_id}", client.user_id()?);
+    client.get_json(&path, &[]).await
+}
+
+/// `GET /Items` for every music album in the archive.
+pub async fn get_all_albums(client: &Client) -> Result<Vec<Album>> {
+    let query = [
+        ("UserId", client.user_id()?.to_string()),
+        ("IncludeItemTypes", "MusicAlbum".to_string()),
+        ("Recursive", "true".to_string()),
+        ("SortBy", "SortName".to_string()),
+        ("SortOrder", "Ascending".to_string()),
+        ("Limit", "2000".to_string()),
+    ];
+    let result: QueryResult<Album> = client.get_json("/Items", &query).await?;
+    Ok(result.items)
+}
+
+/// Albums the user has marked as favorites in Jellyfin.
+pub async fn get_favorite_albums(client: &Client) -> Result<Vec<Album>> {
+    let query = [
+        ("UserId", client.user_id()?.to_string()),
+        ("IncludeItemTypes", "MusicAlbum".to_string()),
+        ("Filters", "IsFavorite".to_string()),
+        ("Recursive", "true".to_string()),
+        ("SortBy", "SortName".to_string()),
+        ("SortOrder", "Ascending".to_string()),
+        ("Limit", "2000".to_string()),
+    ];
+    let result: QueryResult<Album> = client.get_json("/Items", &query).await?;
+    Ok(result.items)
+}
+
+/// Tracks the user has marked as favorites in Jellyfin, ordered by name.
+pub async fn get_favorite_tracks(client: &Client) -> Result<Vec<Track>> {
+    let query = [
+        ("UserId", client.user_id()?.to_string()),
+        ("IncludeItemTypes", "Audio".to_string()),
+        ("Filters", "IsFavorite".to_string()),
+        ("Recursive", "true".to_string()),
+        ("SortBy", "SortName".to_string()),
+        ("SortOrder", "Ascending".to_string()),
+        ("Limit", "2000".to_string()),
+    ];
+    let result: QueryResult<Track> = client.get_json("/Items", &query).await?;
+    Ok(result.items)
+}
+
+/// Most recently played tracks (`DatePlayed`, descending, played only).
+pub async fn get_recently_played_tracks(client: &Client, limit: usize) -> Result<Vec<Track>> {
+    let query = [
+        ("UserId", client.user_id()?.to_string()),
+        ("IncludeItemTypes", "Audio".to_string()),
+        ("Filters", "IsPlayed".to_string()),
+        ("Recursive", "true".to_string()),
+        ("SortBy", "DatePlayed".to_string()),
+        ("SortOrder", "Descending".to_string()),
+        ("Limit", limit.max(1).to_string()),
+    ];
+    let result: QueryResult<Track> = client.get_json("/Items", &query).await?;
+    Ok(result.items)
+}
+
+/// Music playlists visible to the user.
+pub async fn get_playlists(client: &Client) -> Result<Vec<Playlist>> {
+    let query = [
+        ("UserId", client.user_id()?.to_string()),
+        ("IncludeItemTypes", "Playlist".to_string()),
+        ("Recursive", "true".to_string()),
+        ("SortBy", "SortName".to_string()),
+        ("SortOrder", "Ascending".to_string()),
+        ("Limit", "1000".to_string()),
+    ];
+    let result: QueryResult<Playlist> = client.get_json("/Items", &query).await?;
+    Ok(result.items)
+}
+
+/// Ordered audio entries of a playlist. Non-audio entries are ignored.
+pub async fn get_playlist_items(client: &Client, playlist_id: &str) -> Result<Vec<Track>> {
+    let query = [
+        ("UserId", client.user_id()?.to_string()),
+        ("Limit", "2000".to_string()),
+    ];
+    let path = format!("/Playlists/{playlist_id}/Items");
+    let result: QueryResult<Track> = client.get_json(&path, &query).await?;
+    Ok(result
+        .items
+        .into_iter()
+        .filter(|item| item.item_type.as_deref() == Some("Audio"))
+        .collect())
+}
+
+async fn search_type<T: serde::de::DeserializeOwned>(
+    client: &Client,
+    item_type: &str,
+    term: &str,
+) -> Result<Vec<T>> {
+    let query = [
+        ("UserId", client.user_id()?.to_string()),
+        ("SearchTerm", term.to_string()),
+        ("IncludeItemTypes", item_type.to_string()),
+        ("Recursive", "true".to_string()),
+        ("Limit", "12".to_string()),
+    ];
+    let result: QueryResult<T> = client.get_json("/Items", &query).await?;
+    Ok(result.items)
+}
+
+/// Searches artists, albums, tracks, and playlists in parallel.
+pub async fn search(client: &Client, term: &str) -> Result<SearchResults> {
+    let term = term.trim();
+    if term.is_empty() {
+        return Ok(SearchResults::default());
+    }
+    let (artists, albums, tracks, playlists) = tokio::try_join!(
+        search_type::<Artist>(client, "MusicArtist", term),
+        search_type::<Album>(client, "MusicAlbum", term),
+        search_type::<Track>(client, "Audio", term),
+        search_type::<Playlist>(client, "Playlist", term),
+    )?;
+    Ok(SearchResults {
+        artists,
+        albums,
+        tracks,
+        playlists,
+    })
+}
+
+/// Adds or removes an item from the user's Jellyfin favorites.
+pub async fn set_favorite(client: &Client, item_id: &str, favorite: bool) -> Result<()> {
+    let query = [("UserId", client.user_id()?.to_string())];
+    let path = format!("/UserFavoriteItems/{item_id}");
+    if favorite {
+        client.post_no_content_query(&path, &query).await
+    } else {
+        client.delete_no_content(&path, &query).await
+    }
 }
 
 /// `POST /Sessions/Playing` — starts reporting a playback session.

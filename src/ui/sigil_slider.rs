@@ -8,8 +8,8 @@
 use std::f64::consts::TAU;
 use std::time::Duration;
 
-use gtk::prelude::*;
-use gtk::{cairo, gdk, glib, Align, DrawingArea, Overlay, Scale};
+use gtk4::prelude::*;
+use gtk4::{cairo, gdk, glib, Align, DrawingArea, Overlay, Scale};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SigilKind {
@@ -74,7 +74,7 @@ pub fn wrap(scale: &Scale, kind: SigilKind) -> Overlay {
             if !canvas.is_mapped() {
                 return glib::ControlFlow::Continue;
             }
-            let animations = gtk::Settings::default()
+            let animations = gtk4::Settings::default()
                 .map(|settings| settings.is_gtk_enable_animations())
                 .unwrap_or(true);
             if animations {
@@ -148,7 +148,7 @@ fn set_color(cr: &cairo::Context, color: Color) {
     cr.set_source_rgba(color.r, color.g, color.b, color.a);
 }
 
-fn prefers_light(widget: &gtk::Widget) -> bool {
+fn prefers_light(widget: &gtk4::Widget) -> bool {
     let mut current = Some(widget.clone());
     while let Some(node) = current {
         if node.has_css_class("jg-theme-light") {

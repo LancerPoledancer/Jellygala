@@ -3,7 +3,7 @@
 //! Skins provide the actual palettes; this module only decides which variant
 //! is active (including following the desktop's colour-scheme preference).
 
-use gtk::prelude::*;
+use gtk4::prelude::*;
 
 use crate::config::ThemeMode;
 
@@ -29,13 +29,13 @@ impl ResolvedTheme {
 /// Reads the desktop's `color-scheme` preference, with a GTK fallback for
 /// desktops that do not expose the GNOME settings schema.
 pub struct SystemTheme {
-    settings: Option<gtk::gio::Settings>,
+    settings: Option<gtk4::gio::Settings>,
     fallback_dark: bool,
 }
 
 impl SystemTheme {
     pub fn new() -> Self {
-        let fallback_dark = gtk::Settings::default()
+        let fallback_dark = gtk4::Settings::default()
             .map(|settings| settings.is_gtk_application_prefer_dark_theme())
             .unwrap_or(false);
         Self {
@@ -81,12 +81,12 @@ impl SystemTheme {
     }
 }
 
-fn interface_settings() -> Option<gtk::gio::Settings> {
-    let source = gtk::gio::SettingsSchemaSource::default()?;
+fn interface_settings() -> Option<gtk4::gio::Settings> {
+    let source = gtk4::gio::SettingsSchemaSource::default()?;
     let schema = source.lookup("org.gnome.desktop.interface", true)?;
-    Some(gtk::gio::Settings::new_full(
+    Some(gtk4::gio::Settings::new_full(
         &schema,
-        None::<&gtk::gio::SettingsBackend>,
+        None::<&gtk4::gio::SettingsBackend>,
         None,
     ))
 }
@@ -104,7 +104,7 @@ fn apply_native_scheme(dark: bool) {
         if slot.get() == Some(dark) {
             return;
         }
-        let Some(settings) = gtk::Settings::default() else {
+        let Some(settings) = gtk4::Settings::default() else {
             return;
         };
         if settings
@@ -130,7 +130,7 @@ fn apply_native_scheme(dark: bool) {
 
 /// Applies the resolved theme and skin classes to the window. Every descendant
 /// inherits the CSS custom properties defined by those classes.
-pub fn apply_window_classes(window: &gtk::ApplicationWindow, theme: ResolvedTheme, skin_id: &str) {
+pub fn apply_window_classes(window: &gtk4::ApplicationWindow, theme: ResolvedTheme, skin_id: &str) {
     for class in ["jg-theme-dark", "jg-theme-light"] {
         window.remove_css_class(class);
     }

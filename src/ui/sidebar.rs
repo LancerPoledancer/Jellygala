@@ -1,0 +1,336 @@
+//! Persistent left navigation rail: search, top-level views, and playlists.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gtk4::prelude::*;
+use gtk4::{
+    Box as GtkBox, Button, Image, Label, Orientation, PolicyType, ScrolledWindow, SearchEntry,
+};
+
+use crate::jellyfin::api;
+use crate::jellyfin::client::{Client, Unauthorized};
+use crate::ui::nav::{Navigator, PlaylistRef, Route, Section};
+use crate::ui::Notice;
+
+pub struct Sidebar {
+    pub root: GtkBox,
+    nav_buttons: RefCell<Vec<(Section, Button)>>,
+    playlist_buttons: Rc<RefCell<Vec<(String, Button)>>>,
+    active_section: Rc<RefCell<Option<Section>>>,
+    playlist_box: GtkBox,
+    playlists_generation: Rc<Cell<u64>>,
+    client: Client,
+    nav: Rc<Navigator>,
+    on_logout: Rc<dyn Fn()>,
+    notice: Notice,
+}
+
+impl Sidebar {
+    pub fn new(
+        nav: Rc<Navigator>,
+        client: Client,
+        on_logout: Rc<dyn Fn()>,
+        notice: Notice,
+    ) -> Rc<Self> {
+        let root = GtkBox::new(Orientation::Vertical, 0);
+        root.add_css_class("jg-sidebar");
+        root.set_size_request(168, -1);
+        // Hexpanding children (search entry, list) would otherwise make the
+        // whole sidebar compute as expandable and split the window 50/50.
+        root.set_hexpand(false);
+        root.set_hexpand_set(true);
+        root.set_vexpand(true);
+        root.set_valign(gtk4::Align::Fill);
+
+        let search = SearchEntry::new();
+        search.add_css_class("jg-sidebar-search");
+        search.set_placeholder_text(Some("Search the archive…"));
+        search.set_hexpand(true);
+
+        let search_wrap = GtkBox::new(Orientation::Vertical, 0);
+        search_wrap.add_css_class("jg-sidebar-search-wrap");
+        search_wrap.append(&search);
+        root.append(&search_wrap);
+
+        {
+            let nav = nav.clone();
+            let search_model = nav.search_model();
+            search.connect_search_changed(move |entry| {
+                let text = entry.text().to_string();
+                search_model.set_text(&text);
+                if !text.is_empty() {
+                    nav.open_search();
+                }
+            });
+        }
+
+        let (list, nav_buttons, playlist_box) = Self::nav_content(&nav, &search);
+        let scrolled = ScrolledWindow::new();
+        scrolled.set_policy(PolicyType::Never, PolicyType::Automatic);
+        scrolled.set_vexpand(true);
+        scrolled.set_hexpand(true);
+        scrolled.set_child(Some(&list));
+        root.append(&scrolled);
+
+        let sidebar = Rc::new(Self {
+            root,
+            nav_buttons: RefCell::new(nav_buttons),
+            playlist_buttons: Rc::new(RefCell::new(Vec::new())),
+            active_section: Rc::new(RefCell::new(None)),
+            playlist_box,
+            playlists_generation: Rc::new(Cell::new(0)),
+            client,
+            nav,
+            on_logout,
+            notice,
+        });
+
+        sidebar.load_playlists();
+        sidebar
+    }
+
+    fn nav_content(
+        nav: &Rc<Navigator>,
+        search: &SearchEntry,
+    ) -> (GtkBox, Vec<(Section, Button)>, GtkBox) {
+        let list = GtkBox::new(Orientation::Vertical, 2);
+        list.add_css_class("jg-sidebar-list");
+        let mut buttons = Vec::new();
+
+        let heading = |text: &str| {
+            let label = Label::builder().label(text).xalign(0.0).build();
+            label.add_css_class("jg-sidebar-heading");
+            label
+        };
+
+        list.append(&heading("LISTEN"));
+        let home = Self::nav_button("go-home-symbolic", "Home", nav, Route::Home);
+        buttons.push((Section::Home, home.clone()));
+        list.append(&home);
+
+        let search_button = Self::nav_button("system-search-symbolic", "Search", nav, Route::Search);
+        {
+            let search = search.clone();
+            search_button.connect_clicked(move |_| {
+                search.grab_focus();
+            });
+        }
+        buttons.push((Section::Search, search_button.clone()));
+        list.append(&search_button);
+
+        let recent = Self::nav_button(
+            "document-open-recent-symbolic",
+            "Recently Played",
+            nav,
+            Route::RecentlyPlayed,
+        );
+        buttons.push((Section::RecentlyPlayed, recent.clone()));
+        list.append(&recent);
+
+        let liked_songs =
+            Self::nav_button("emblem-favorite-symbolic", "Liked Songs", nav, Route::LikedSongs);
+        buttons.push((Section::LikedSongs, liked_songs.clone()));
+        list.append(&liked_songs);
+
+        let liked_albums =
+            Self::nav_button("media-optical-symbolic", "Liked Albums", nav, Route::LikedAlbums);
+        buttons.push((Section::LikedAlbums, liked_albums.clone()));
+        list.append(&liked_albums);
+
+        list.append(&heading("LIBRARY"));
+        let artists = Self::nav_button("system-users-symbolic", "Artists", nav, Route::Artists);
+        buttons.push((Section::Artists, artists.clone()));
+        list.append(&artists);
+
+        let albums = Self::nav_button("view-grid-symbolic", "Albums", nav, Route::Albums);
+        buttons.push((Section::Albums, albums.clone()));
+        list.append(&albums);
+
+        list.append(&heading("PLAYLISTS"));
+        let playlist_box = GtkBox::new(Orientation::Vertical, 2);
+        playlist_box.add_css_class("jg-sidebar-playlist-list");
+        list.append(&playlist_box);
+
+        (list, buttons, playlist_box)
+    }
+
+    fn nav_button(icon_name: &str, label: &str, nav: &Rc<Navigator>, route: Route) -> Button {
+        let button = Button::new();
+        button.add_css_class("jg-nav-btn");
+        button.set_halign(gtk4::Align::Fill);
+
+        let body = GtkBox::new(Orientation::Horizontal, 9);
+        let icon = Image::from_icon_name(icon_name);
+        icon.add_css_class("jg-nav-icon");
+        let text = Label::builder()
+            .label(label)
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        text.add_css_class("jg-nav-label");
+        body.append(&icon);
+        body.append(&text);
+        button.set_child(Some(&body));
+
+        let section = match route {
+            Route::Home => Section::Home,
+            Route::Search => Section::Search,
+            Route::RecentlyPlayed => Section::RecentlyPlayed,
+            Route::LikedSongs => Section::LikedSongs,
+            Route::LikedAlbums => Section::LikedAlbums,
+            Route::Artists => Section::Artists,
+            Route::Albums => Section::Albums,
+            _ => Section::Home,
+        };
+        {
+            let nav = nav.clone();
+            button.connect_clicked(move |_| nav.open_root(route.clone(), section.clone()));
+        }
+        button
+    }
+
+    pub fn set_active(&self, section: &Section) {
+        *self.active_section.borrow_mut() = Some(section.clone());
+        apply_active(
+            self.active_section.borrow().as_ref(),
+            &self.nav_buttons.borrow(),
+            &self.playlist_buttons.borrow(),
+        );
+    }
+
+    pub fn load_playlists(&self) {
+        let generation = self.playlists_generation.get().wrapping_add(1);
+        self.playlists_generation.set(generation);
+
+        let client = self.client.clone();
+        let nav = self.nav.clone();
+        let on_logout = self.on_logout.clone();
+        let notice = self.notice.clone();
+        let playlist_box = self.playlist_box.downgrade();
+        let playlist_buttons = self.playlist_buttons.clone();
+        let generation_slot = self.playlists_generation.clone();
+        let active_section = self.active_section.clone();
+
+        crate::ui::spawn_task(
+            async move { api::get_playlists(&client).await },
+            move |result| {
+                if generation_slot.get() != generation {
+                    return;
+                }
+                let Some(box_weak) = playlist_box.upgrade() else {
+                    return;
+                };
+                while let Some(child) = box_weak.first_child() {
+                    box_weak.remove(&child);
+                }
+                playlist_buttons.borrow_mut().clear();
+                let placeholder = |text: &str| {
+                    let label = Label::builder()
+                        .label(text)
+                        .xalign(0.0)
+                        .wrap(true)
+                        .build();
+                    label.add_css_class("jg-sidebar-empty");
+                    label
+                };
+                match result {
+                    Ok(playlists) => {
+                        if playlists.is_empty() {
+                            box_weak.append(&placeholder("No playlists"));
+                            return;
+                        }
+                        for playlist in playlists {
+                            let button =
+                                Self::playlist_button(&nav, &playlist.name, &playlist.id);
+                            playlist_buttons
+                                .borrow_mut()
+                                .push((playlist.id.clone(), button.clone()));
+                            box_weak.append(&button);
+                        }
+                        apply_active(
+                            active_section.borrow().as_ref(),
+                            &[],
+                            &playlist_buttons.borrow(),
+                        );
+                    }
+                    Err(err) => {
+                        if err.downcast_ref::<Unauthorized>().is_some() {
+                            on_logout();
+                            return;
+                        }
+                        box_weak.append(&placeholder("Playlists unavailable"));
+                        let message = format!("Could not load playlists: {err:#}");
+                        notice(Some(&message));
+                    }
+                }
+            },
+        );
+    }
+
+    fn playlist_button(nav: &Rc<Navigator>, name: &str, id: &str) -> Button {
+        let label_text = if name.trim().is_empty() {
+            "Untitled playlist"
+        } else {
+            name
+        };
+        let button = Button::new();
+        button.add_css_class("jg-nav-btn");
+        button.add_css_class("jg-playlist-btn");
+        button.set_halign(gtk4::Align::Fill);
+        button.set_tooltip_text(Some(label_text));
+
+        let body = GtkBox::new(Orientation::Horizontal, 9);
+        let icon = Image::from_icon_name("view-list-symbolic");
+        icon.add_css_class("jg-nav-icon");
+        let text = Label::builder()
+            .label(label_text)
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build();
+        text.add_css_class("jg-nav-label");
+        body.append(&icon);
+        body.append(&text);
+        button.set_child(Some(&body));
+
+        let nav = nav.clone();
+        let route_id = id.to_string();
+        let route_name = label_text.to_string();
+        button.connect_clicked(move |_| {
+            nav.open_root(
+                Route::Playlist(PlaylistRef {
+                    id: route_id.clone(),
+                    name: route_name.clone(),
+                }),
+                Section::Playlist(route_id.clone()),
+            );
+        });
+        button
+    }
+}
+
+fn apply_active(
+    active: Option<&Section>,
+    nav_buttons: &[(Section, Button)],
+    playlist_buttons: &[(String, Button)],
+) {
+    for (candidate, button) in nav_buttons {
+        set_button_active(button, active == Some(candidate));
+    }
+    let active_playlist = match active {
+        Some(Section::Playlist(id)) => Some(id.as_str()),
+        _ => None,
+    };
+    for (id, button) in playlist_buttons {
+        set_button_active(button, active_playlist == Some(id.as_str()));
+    }
+}
+
+fn set_button_active(button: &Button, active: bool) {
+    if active {
+        button.add_css_class("active");
+    } else {
+        button.remove_css_class("active");
+    }
+}

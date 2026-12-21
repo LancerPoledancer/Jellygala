@@ -2,8 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gtk::prelude::*;
-use gtk::{Align, Box as GtkBox, Button, Label, Orientation, Picture, Scale};
+use gtk4::prelude::*;
+use gtk4::{Align, Box as GtkBox, Button, Label, Orientation, Picture, Scale};
 
 use crate::config;
 use crate::jellyfin::client::Client;
@@ -46,6 +46,7 @@ impl PlaybackBar {
         bus: &SnapshotBus,
         art: &ArtCache,
         on_queue: Rc<dyn Fn()>,
+        on_turntable: Rc<dyn Fn()>,
     ) -> Self {
         let root = GtkBox::new(Orientation::Vertical, 6);
         root.add_css_class("jg-transport");
@@ -53,7 +54,7 @@ impl PlaybackBar {
         // ----- first row: track, transport, volume, queue -----
 
         let cover = Picture::new();
-        cover.set_content_fit(gtk::ContentFit::Cover);
+        cover.set_content_fit(gtk4::ContentFit::Cover);
         cover.set_can_shrink(true);
         cover.set_size_request(46, 46);
         cover.set_valign(Align::Center);
@@ -63,14 +64,14 @@ impl PlaybackBar {
         let title = Label::builder()
             .label("Nothing playing")
             .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
             .build();
         title.add_css_class("jg-transport-title");
 
         let artist = Label::builder()
             .label("Choose a track from the archive")
             .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
             .build();
         artist.add_css_class("jg-transport-artist");
 
@@ -99,6 +100,12 @@ impl PlaybackBar {
         volume_rail.set_size_request(112, 42);
         volume_rail.set_valign(Align::Center);
 
+        let turntable_button = Button::builder()
+            .icon_name("media-optical-symbolic")
+            .tooltip_text("Turntable")
+            .build();
+        turntable_button.add_css_class("jg-icon-btn");
+
         let queue_button = Button::builder()
             .icon_name("view-list-symbolic")
             .tooltip_text("Queue")
@@ -121,6 +128,7 @@ impl PlaybackBar {
         row1.append(&repeat);
         row1.append(&mute);
         row1.append(&volume_rail);
+        row1.append(&turntable_button);
         row1.append(&queue_box);
 
         // ----- second row: elapsed time and seek rail -----
@@ -175,6 +183,7 @@ impl PlaybackBar {
             repeat.connect_clicked(move |_| controller.cycle_repeat());
         }
         queue_button.connect_clicked(move |_| on_queue());
+        turntable_button.connect_clicked(move |_| on_turntable());
 
         {
             let controller = controller.clone();
