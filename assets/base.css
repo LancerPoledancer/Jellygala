@@ -105,18 +105,23 @@ headerbar.jg-header {
   margin-left: 10px;
 }
 
-button.jg-window-control {
-  min-width: 28px;
-  min-height: 28px;
+.jg-window-controls {
   padding: 0;
-  margin: 0;
+  margin-left: 6px;
+}
+
+button.jg-window-control {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  margin-right: 2px;
   border: none;
   border-radius: 999px;
   background-color: var(--jg-control-bg);
   background-image: none;
   color: var(--jg-control-fg);
   box-shadow: none;
-  -gtk-icon-size: 13px;
+  -gtk-icon-size: 14px;
 }
 
 button.jg-window-control:hover {
