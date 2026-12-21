@@ -7,7 +7,7 @@ use std::time::Duration;
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, Label, Orientation, PolicyType, ScrolledWindow};
 
-use crate::jellyfin::api::{self, SearchResults};
+use crate::jellyfin::api::{self, SearchResults, Track};
 use crate::jellyfin::client::Unauthorized;
 use crate::playback_controller::AlbumContext;
 use crate::ui::components::{
@@ -654,6 +654,9 @@ fn playlist_page(ctx: &UiContext, playlist: &PlaylistRef) -> ScrolledWindow {
 
     let client = ctx.client.clone();
     let playlist_id = playlist.id.clone();
+    // Owned copy for the completion handler: the borrowed `playlist` must not
+    // escape into the 'static callback.
+    let entry_playlist_id = playlist.id.clone();
     let weak_root = root.downgrade();
     let ctx_done = ctx.clone();
     spawn_task(
@@ -699,8 +702,71 @@ fn playlist_page(ctx: &UiContext, playlist: &PlaylistRef) -> ScrolledWindow {
                     actions.append(&play);
                     actions.append(&queue);
 
-                    let list =
-                        build_track_list(&ctx_done, (*tracks).clone(), TrackListOptions::mixed());
+                    let delete = Button::with_label("Delete playlist");
+                    delete.add_css_class("jg-btn");
+                    {
+                        let ctx_done = ctx_done.clone();
+                        let playlist_id = entry_playlist_id.clone();
+                        delete.connect_clicked(move |_| {
+                            let client = ctx_done.client.clone();
+                            let playlist_id = playlist_id.clone();
+                            let ctx_done = ctx_done.clone();
+                            spawn_task(
+                                async move { api::delete_playlist(&client, &playlist_id).await },
+                                move |result| match result {
+                                    Ok(()) => {
+                                        ctx_done.nav.refresh_playlists();
+                                        ctx_done.back();
+                                    }
+                                    Err(err) => {
+                                        if err.downcast_ref::<Unauthorized>().is_some() {
+                                            (ctx_done.on_logout)();
+                                        } else {
+                                            let message = format!(
+                                                "Could not delete playlist: {err:#}"
+                                            );
+                                            (ctx_done.notice)(Some(&message));
+                                        }
+                                    }
+                                },
+                            );
+                        });
+                    }
+                    actions.append(&delete);
+
+                    let mut options = TrackListOptions::mixed();
+                    {
+                        let client = ctx_done.client.clone();
+                        let playlist_id = entry_playlist_id.clone();
+                        let ctx_remove = ctx_done.clone();
+                        options.on_remove = Some(Rc::new(move |track: Track| {
+                            let Some(entry_id) = track.playlist_item_id.clone() else {
+                                return;
+                            };
+                            let client = client.clone();
+                            let playlist_id = playlist_id.clone();
+                            let ctx_remove = ctx_remove.clone();
+                            spawn_task(
+                                async move {
+                                    api::remove_from_playlist(&client, &playlist_id, &[entry_id])
+                                        .await
+                                },
+                                move |result| {
+                                    if let Err(err) = result {
+                                        if err.downcast_ref::<Unauthorized>().is_some() {
+                                            (ctx_remove.on_logout)();
+                                        } else {
+                                            let message = format!(
+                                                "Could not remove from playlist: {err:#}"
+                                            );
+                                            (ctx_remove.notice)(Some(&message));
+                                        }
+                                    }
+                                },
+                            );
+                        }));
+                    }
+                    let list = build_track_list(&ctx_done, (*tracks).clone(), options);
                     body.append(&list);
                 }
                 Err(err) => {

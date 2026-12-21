@@ -2,7 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{Align, Box as GtkBox, Button, HeaderBar, Image, Label, Orientation, Overlay};
+use gtk4::{
+    Align, Box as GtkBox, Button, HeaderBar, Image, Label, Orientation, Overlay, SearchEntry,
+};
 
 use crate::jellyfin::client::Client;
 use crate::playback_controller::PlaybackController;
@@ -98,10 +100,15 @@ pub fn build(
     wordmark.add_css_class("jg-wordmark");
     let tagline = Label::new(Some("PRIVATE LISTENING ARCHIVE"));
     tagline.add_css_class("jg-tagline");
+    let search = SearchEntry::new();
+    search.add_css_class("jg-header-search");
+    search.set_placeholder_text(Some("Search the archive…"));
+    search.set_size_request(300, -1);
     let brand_text = GtkBox::new(Orientation::Vertical, 0);
     brand_text.set_valign(Align::Center);
     brand_text.append(&wordmark);
     brand_text.append(&tagline);
+    brand_text.append(&search);
     let brand = GtkBox::new(Orientation::Horizontal, 10);
     brand.add_css_class("jg-brand");
     brand.append(&sigil);
@@ -162,9 +169,9 @@ pub fn build(
     // ----- turntable overlay above the content, below the transport ----
 
     let turntable = crate::ui::turntable::build(&controller, &client, &bus, &art);
-    // Purely decorative overlay: never swallow pointer events, and stay
-    // unmapped while closed so it cannot intercept input either.
-    turntable.set_can_target(false);
+    // While open the turntable must own pointer input instead of letting
+    // clicks fall through to the lists underneath; it stays unmapped while
+    // closed so it cannot intercept input either.
     turntable.set_visible(false);
     let turntable_open = Rc::new(Cell::new(false));
     let on_turntable: Rc<dyn Fn()> = {
@@ -217,11 +224,23 @@ pub fn build(
         notice.clone(),
         on_logout.clone(),
     );
+    {
+        let nav = navigator.clone();
+        let search_model = navigator.search_model();
+        search.connect_search_changed(move |entry| {
+            let text = entry.text().to_string();
+            search_model.set_text(&text);
+            if !text.is_empty() {
+                nav.open_search();
+            }
+        });
+    }
     let sidebar = Sidebar::new(
         navigator.clone(),
         client.clone(),
         on_logout.clone(),
         notice.clone(),
+        search.clone(),
     );
     navigator.set_sidebar(&sidebar);
 

@@ -821,6 +821,7 @@ fn controller_advances_to_the_next_track_on_eos() {
             artists: vec!["The Testers".to_string()],
             user_data: api::UserData::default(),
             item_type: Some("Audio".to_string()),
+            playlist_item_id: None,
         },
         api::Track {
             id: "track-2".to_string(),
@@ -833,6 +834,7 @@ fn controller_advances_to_the_next_track_on_eos() {
             artists: vec!["The Testers".to_string()],
             user_data: api::UserData::default(),
             item_type: Some("Audio".to_string()),
+            playlist_item_id: None,
         },
     ];
     let album = AlbumContext {
@@ -900,6 +902,7 @@ fn mixed_track_queue_keeps_per_track_album_context() {
             artists: vec!["Artist A".to_string()],
             user_data: api::UserData::default(),
             item_type: Some("Audio".to_string()),
+            playlist_item_id: None,
         },
         api::Track {
             id: "track-2".to_string(),
@@ -912,6 +915,7 @@ fn mixed_track_queue_keeps_per_track_album_context() {
             artists: vec!["Artist B".to_string()],
             user_data: api::UserData::default(),
             item_type: Some("Audio".to_string()),
+            playlist_item_id: None,
         },
     ];
     let client = Client::from_session(&session).unwrap();
@@ -966,6 +970,7 @@ fn controller_reports_playback_and_scrobbles_completed_tracks() {
             artists: vec!["The Testers".to_string()],
             user_data: api::UserData::default(),
             item_type: Some("Audio".to_string()),
+            playlist_item_id: None,
         },
         api::Track {
             id: "track-2".to_string(),
@@ -978,6 +983,7 @@ fn controller_reports_playback_and_scrobbles_completed_tracks() {
             artists: vec!["The Testers".to_string()],
             user_data: api::UserData::default(),
             item_type: Some("Audio".to_string()),
+            playlist_item_id: None,
         },
     ];
     let album = AlbumContext {

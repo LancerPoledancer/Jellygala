@@ -23,6 +23,12 @@ const TURNTABLE_ART_SIZE: u32 = 360;
 const TICK_MS: u64 = 33;
 const ANGLE_PER_TICK: f64 = 0.045;
 
+/// Platter geometry as fractions of the canvas size, shared by the drawing
+/// and hit-testing code.
+const PLATTER_CX: f64 = 0.42;
+const PLATTER_CY: f64 = 0.53;
+const PLATTER_R: f64 = 0.335;
+
 struct TurntableState {
     angle: f64,
     playing: bool,
@@ -76,6 +82,39 @@ pub fn build(
         canvas.set_draw_func(move |area, cr, width, height| {
             draw(area, cr, width, height, &state.borrow());
         });
+    }
+
+    // Clicking the record toggles playback; the cursor hints when the platter
+    // is under the pointer.
+    {
+        let controller = controller.clone();
+        let gesture = gtk4::GestureClick::new();
+        gesture.set_button(gtk4::gdk::BUTTON_PRIMARY);
+        let weak_canvas = canvas.downgrade();
+        gesture.connect_released(move |_, _, x, y| {
+            if let Some(canvas) = weak_canvas.upgrade() {
+                if disc_hit(&canvas, x, y) {
+                    controller.toggle();
+                }
+            }
+        });
+        canvas.add_controller(gesture);
+
+        let motion = gtk4::EventControllerMotion::new();
+        let weak_canvas = canvas.downgrade();
+        motion.connect_motion(move |_, x, y| {
+            if let Some(canvas) = weak_canvas.upgrade() {
+                let name = disc_hit(&canvas, x, y).then_some("pointer");
+                canvas.set_cursor_from_name(name);
+            }
+        });
+        let weak_canvas = canvas.downgrade();
+        motion.connect_leave(move |_| {
+            if let Some(canvas) = weak_canvas.upgrade() {
+                canvas.set_cursor_from_name(None);
+            }
+        });
+        canvas.add_controller(motion);
     }
 
     // Animation timer: stops as soon as the Home view is torn down.
@@ -342,6 +381,16 @@ fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, width: f64, height: f64, ra
     cr.close_path();
 }
 
+/// Whether a point lies on the vinyl disc drawn by [`draw`].
+fn disc_hit(canvas: &DrawingArea, x: f64, y: f64) -> bool {
+    let w = f64::from(canvas.width());
+    let h = f64::from(canvas.height());
+    let dx = x - w * PLATTER_CX;
+    let dy = y - h * PLATTER_CY;
+    let disc_r = h.min(w) * PLATTER_R;
+    dx * dx + dy * dy <= disc_r * disc_r
+}
+
 fn draw(area: &DrawingArea, cr: &cairo::Context, width: i32, height: i32, state: &TurntableState) {
     let w = f64::from(width);
     let h = f64::from(height);
@@ -397,9 +446,9 @@ fn draw(area: &DrawingArea, cr: &cairo::Context, width: i32, height: i32, state:
     cr.stroke().ok();
 
     // ----- platter + vinyl -----
-    let disc_r = h.min(w) * 0.335;
-    let cx = w * 0.42;
-    let cy = h * 0.53;
+    let disc_r = h.min(w) * PLATTER_R;
+    let cx = w * PLATTER_CX;
+    let cy = h * PLATTER_CY;
 
     cr.set_source_rgba(0.0, 0.0, 0.0, if light { 0.18 } else { 0.45 });
     cr.arc(cx + 2.0, cy + 4.0, disc_r + 8.0, 0.0, TAU);

@@ -351,6 +351,53 @@ scrolledwindow.jg-panel-body {
   color: var(--jg-muted);
 }
 
+/* ---------- Album cards ---------- */
+
+/*
+ * Cards are bare buttons: the artwork is the object, the caption sits under
+ * it. No button chrome, no box around the content.
+ */
+button.jg-album-card {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: var(--jg-text);
+}
+
+button.jg-album-card:hover,
+button.jg-album-card:active,
+button.jg-album-card:checked {
+  background: none;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.jg-album-card:focus-visible {
+  outline: 1px solid var(--jg-accent);
+  outline-offset: 4px;
+}
+
+.jg-card-box {
+  padding: 2px 2px 4px 2px;
+}
+
+.jg-card-cover {
+  border-radius: 2px;
+}
+
+.jg-card-title {
+  font-size: 13px;
+  color: var(--jg-text);
+}
+
+.jg-card-artist {
+  font-size: 11px;
+  color: var(--jg-muted);
+}
+
 /* ---------- Buttons ---------- */
 
 button.jg-btn {

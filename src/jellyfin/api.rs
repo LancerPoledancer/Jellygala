@@ -98,6 +98,10 @@ pub struct Track {
     pub user_data: UserData,
     #[serde(rename = "Type", default)]
     pub item_type: Option<String>,
+    /// Jellyfin's id for this track's entry inside a playlist. Only present
+    /// when the track came from a playlist query; needed to remove it again.
+    #[serde(default)]
+    pub playlist_item_id: Option<String>,
 }
 
 impl Track {
@@ -276,6 +280,7 @@ pub async fn get_playlists(client: &Client) -> Result<Vec<Playlist>> {
 pub async fn get_playlist_items(client: &Client, playlist_id: &str) -> Result<Vec<Track>> {
     let query = [
         ("UserId", client.user_id()?.to_string()),
+        ("Fields", "PlaylistItemId".to_string()),
         ("Limit", "2000".to_string()),
     ];
     let path = format!("/Playlists/{playlist_id}/Items");
@@ -285,6 +290,71 @@ pub async fn get_playlist_items(client: &Client, playlist_id: &str) -> Result<Ve
         .into_iter()
         .filter(|item| item.item_type.as_deref() == Some("Audio"))
         .collect())
+}
+
+#[derive(serde::Deserialize)]
+struct CreatedPlaylist {
+    #[serde(rename = "Id")]
+    id: String,
+}
+
+/// Creates a playlist on the server, optionally seeded with tracks.
+pub async fn create_playlist(
+    client: &Client,
+    name: &str,
+    track_ids: &[String],
+) -> Result<String> {
+    #[derive(serde::Serialize)]
+    struct CreatePlaylist<'a> {
+        #[serde(rename = "Name")]
+        name: &'a str,
+        #[serde(rename = "Ids")]
+        ids: &'a [String],
+        #[serde(rename = "MediaType")]
+        media_type: &'a str,
+    }
+    let body = CreatePlaylist {
+        name,
+        ids: track_ids,
+        media_type: "Audio",
+    };
+    let created: CreatedPlaylist = client.post_json("/Playlists", &body).await?;
+    Ok(created.id)
+}
+
+/// Appends tracks to an existing playlist.
+pub async fn add_to_playlist(
+    client: &Client,
+    playlist_id: &str,
+    track_ids: &[String],
+) -> Result<()> {
+    if track_ids.is_empty() {
+        return Ok(());
+    }
+    let path = format!("/Playlists/{playlist_id}/Items");
+    let query = [("Ids", track_ids.join(","))];
+    client.post_no_content_query(&path, &query).await
+}
+
+/// Removes entries from a playlist. `entry_ids` are Jellyfin playlist entry
+/// ids (`PlaylistItemId`), not track ids.
+pub async fn remove_from_playlist(
+    client: &Client,
+    playlist_id: &str,
+    entry_ids: &[String],
+) -> Result<()> {
+    if entry_ids.is_empty() {
+        return Ok(());
+    }
+    let path = format!("/Playlists/{playlist_id}");
+    let query = [("EntryIds", entry_ids.join(","))];
+    client.delete_no_content(&path, &query).await
+}
+
+/// Deletes a playlist from the server.
+pub async fn delete_playlist(client: &Client, playlist_id: &str) -> Result<()> {
+    let path = format!("/Playlists/{playlist_id}");
+    client.delete_no_content(&path, &[]).await
 }
 
 async fn search_type<T: serde::de::DeserializeOwned>(

@@ -235,6 +235,13 @@ impl Navigator {
         *self.sidebar.borrow_mut() = Rc::downgrade(sidebar);
     }
 
+    /// Reloads the server playlist listing in the attached sidebar.
+    pub fn refresh_playlists(&self) {
+        if let Some(sidebar) = self.sidebar.borrow().upgrade() {
+            sidebar.load_playlists();
+        }
+    }
+
     pub fn can_back(&self) -> bool {
         self.history.borrow().len() > 1
     }

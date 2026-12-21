@@ -552,56 +552,133 @@ popover.jg-menu checkbutton.jg-menu-check {
   background-color: rgba(48, 36, 12, 0.35);
 }
 
-/* ---------- Navigation and Home ---------- */
+/* ---------- Sidebar: a grimoire index ---------- */
 
 .jg-sidebar {
-  background-image: linear-gradient(to bottom, #0d1719, #091013);
-  border-right: 1px solid rgba(201, 164, 92, 0.28);
+  background-image:
+    radial-gradient(ellipse at 15% -10%, rgba(201, 164, 92, 0.10), transparent 55%),
+    linear-gradient(to bottom, #0c1517, #060b0d 70%, #080e10);
+  border-right: 1px solid rgba(201, 164, 92, 0.34);
+  box-shadow: inset -14px 0 28px rgba(0, 0, 0, 0.5);
+  padding: 6px 10px 10px 10px;
 }
 
 .jg-theme-light .jg-sidebar {
-  background-image: linear-gradient(to bottom, #f4eddc, #e8dfc9);
-  border-right: 1px solid rgba(125, 95, 40, 0.28);
+  background-image:
+    radial-gradient(ellipse at 15% -10%, rgba(176, 106, 28, 0.10), transparent 55%),
+    linear-gradient(to bottom, #f4eddc, #e8dfc9);
+  border-right: 1px solid rgba(125, 95, 40, 0.34);
+  box-shadow: inset -14px 0 28px rgba(120, 96, 58, 0.12);
 }
 
-entry.jg-sidebar-search {
+entry.jg-header-search {
+  margin-top: 4px;
   border-radius: 2px;
   border: 1px solid rgba(201, 164, 92, 0.32);
-  background-color: rgba(0, 0, 0, 0.22);
+  background-color: rgba(0, 0, 0, 0.28);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+  font-family: var(--jg-font-display);
+  font-style: italic;
+  letter-spacing: 0.04em;
 }
 
-.jg-theme-light entry.jg-sidebar-search {
+.jg-theme-light entry.jg-header-search {
   border: 1px solid rgba(125, 95, 40, 0.32);
   background-color: rgba(255, 255, 255, 0.42);
+  box-shadow: inset 0 1px 3px rgba(120, 96, 58, 0.18);
 }
 
-entry.jg-sidebar-search:focus-within,
-entry.jg-sidebar-search:focus {
+entry.jg-header-search:focus-within,
+entry.jg-header-search:focus {
   border-color: var(--jg-accent);
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.5),
+    0 0 10px rgba(201, 164, 92, 0.2);
 }
 
 .jg-sidebar-heading {
-  color: var(--jg-accent);
-  letter-spacing: 0.22em;
+  font-family: var(--jg-font-label);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.34em;
+  color: rgba(201, 164, 92, 0.8);
+  margin: 14px 2px 3px 2px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid rgba(201, 164, 92, 0.16);
+}
+
+.jg-theme-light .jg-sidebar-heading {
+  color: rgba(125, 95, 40, 0.85);
+  border-bottom-color: rgba(125, 95, 40, 0.18);
 }
 
 button.jg-nav-btn {
   border-radius: 2px;
+  border: 1px solid transparent;
+  padding: 3px 6px;
+  color: var(--jg-soft);
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+button.jg-nav-btn:hover {
+  background-image: linear-gradient(
+    to right,
+    rgba(201, 164, 92, 0.12),
+    rgba(201, 164, 92, 0.02)
+  );
+  border-color: rgba(201, 164, 92, 0.28);
+  color: var(--jg-text);
 }
 
 button.jg-nav-btn.active {
-  background-color: rgba(201, 164, 92, 0.14);
+  background-image: linear-gradient(
+    to right,
+    rgba(201, 164, 92, 0.20),
+    rgba(201, 164, 92, 0.03)
+  );
+  border-color: rgba(201, 164, 92, 0.45);
+  box-shadow:
+    inset 2px 0 0 var(--jg-accent),
+    0 0 12px rgba(201, 164, 92, 0.12);
   color: var(--jg-accent-strong);
 }
 
 .jg-theme-light button.jg-nav-btn.active {
-  background-color: rgba(125, 95, 40, 0.12);
+  background-image: linear-gradient(
+    to right,
+    rgba(125, 95, 40, 0.16),
+    rgba(125, 95, 40, 0.03)
+  );
+  border-color: rgba(125, 95, 40, 0.4);
   color: var(--jg-accent);
+}
+
+.jg-nav-icon {
+  -gtk-icon-size: 15px;
+  color: rgba(201, 164, 92, 0.72);
 }
 
 button.jg-nav-btn:hover .jg-nav-icon,
 button.jg-nav-btn.active .jg-nav-icon {
-  color: var(--jg-accent);
+  color: var(--jg-accent-strong);
+}
+
+.jg-nav-label {
+  font-family: var(--jg-font-label);
+  font-size: 12px;
+  letter-spacing: 0.10em;
+}
+
+.jg-sidebar-empty {
+  font-family: var(--jg-font-display);
+  font-style: italic;
+  color: rgba(201, 164, 92, 0.55);
+  padding: 2px 8px;
 }
 
 .jg-page-title,
@@ -722,40 +799,67 @@ button.jg-heart-btn.active {
   color: #fbf5e7;
 }
 
+/* Chrome-less controls: just the glyph, a halo on hover, gilt when active. */
 .jg-transport button.jg-icon-btn {
-  border-radius: 2px;
-  border: 1px solid rgba(201, 164, 92, 0.16);
-  background-image: linear-gradient(
-    to bottom,
-    rgba(201, 164, 92, 0.06),
-    rgba(0, 0, 0, 0.25)
-  );
-  color: rgba(232, 220, 190, 0.75);
+  border-radius: 999px;
+  border: none;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: rgba(232, 220, 190, 0.68);
 }
 
 .jg-transport button.jg-icon-btn:hover {
   color: #f0d9a8;
-  border-color: rgba(201, 164, 92, 0.55);
-  background-image: linear-gradient(
-    to bottom,
-    rgba(201, 164, 92, 0.16),
-    rgba(0, 0, 0, 0.2)
+  background-image: radial-gradient(
+    circle,
+    rgba(201, 164, 92, 0.18),
+    transparent 70%
   );
-  box-shadow: 0 0 12px rgba(201, 164, 92, 0.22);
+  box-shadow: none;
 }
 
 .jg-transport button.jg-icon-btn.active {
   color: #f0d9a8;
-  border-color: rgba(232, 201, 143, 0.7);
-  background-image: linear-gradient(
-    to bottom,
-    rgba(201, 164, 92, 0.22),
-    rgba(0, 0, 0, 0.2)
+  background-image: radial-gradient(
+    circle,
+    rgba(201, 164, 92, 0.26),
+    transparent 72%
   );
 }
 
 .jg-transport .jg-count {
-  background-color: rgba(201, 164, 92, 0.12);
-  border: 1px solid rgba(201, 164, 92, 0.35);
-  color: var(--jg-accent);
+  background-color: transparent;
+  border: 1px solid rgba(201, 164, 92, 0.28);
+  color: rgba(201, 164, 92, 0.85);
+}
+
+/* ---------- Album cards: framed plates, no boxes ---------- */
+
+button.jg-album-card .jg-card-cover {
+  border: 1px solid rgba(201, 164, 92, 0.18);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  transition:
+    border-color 160ms ease-out,
+    box-shadow 160ms ease-out;
+}
+
+button.jg-album-card:hover .jg-card-cover {
+  border-color: rgba(201, 164, 92, 0.55);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.5),
+    0 0 18px rgba(201, 164, 92, 0.18);
+}
+
+button.jg-album-card .jg-card-title {
+  font-family: var(--jg-font-display);
+}
+
+button.jg-album-card:hover .jg-card-title {
+  color: var(--jg-accent-strong);
+}
+
+.jg-theme-light button.jg-album-card .jg-card-cover {
+  border-color: rgba(125, 95, 40, 0.25);
+  box-shadow: 0 8px 18px rgba(58, 44, 18, 0.18);
 }

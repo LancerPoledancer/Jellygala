@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{
-    Box as GtkBox, Button, Image, Label, Orientation, PolicyType, ScrolledWindow, SearchEntry,
+    Box as GtkBox, Button, Entry, Image, Label, Orientation, PolicyType, Popover, ScrolledWindow,
+    SearchEntry,
 };
 
 use crate::jellyfin::api;
@@ -32,38 +33,17 @@ impl Sidebar {
         client: Client,
         on_logout: Rc<dyn Fn()>,
         notice: Notice,
+        search: SearchEntry,
     ) -> Rc<Self> {
         let root = GtkBox::new(Orientation::Vertical, 0);
         root.add_css_class("jg-sidebar");
         root.set_size_request(168, -1);
-        // Hexpanding children (search entry, list) would otherwise make the
-        // whole sidebar compute as expandable and split the window 50/50.
+        // Hexpanding children (the list) would otherwise make the whole
+        // sidebar compute as expandable and split the window 50/50.
         root.set_hexpand(false);
         root.set_hexpand_set(true);
         root.set_vexpand(true);
         root.set_valign(gtk4::Align::Fill);
-
-        let search = SearchEntry::new();
-        search.add_css_class("jg-sidebar-search");
-        search.set_placeholder_text(Some("Search the archive…"));
-        search.set_hexpand(true);
-
-        let search_wrap = GtkBox::new(Orientation::Vertical, 0);
-        search_wrap.add_css_class("jg-sidebar-search-wrap");
-        search_wrap.append(&search);
-        root.append(&search_wrap);
-
-        {
-            let nav = nav.clone();
-            let search_model = nav.search_model();
-            search.connect_search_changed(move |entry| {
-                let text = entry.text().to_string();
-                search_model.set_text(&text);
-                if !text.is_empty() {
-                    nav.open_search();
-                }
-            });
-        }
 
         let (list, nav_buttons, playlist_box) = Self::nav_content(&nav, &search);
         let scrolled = ScrolledWindow::new();
@@ -109,7 +89,7 @@ impl Sidebar {
         buttons.push((Section::Home, home.clone()));
         list.append(&home);
 
-        let search_button = Self::nav_button("system-search-symbolic", "Search", nav, Route::Search);
+        let search_button = Self::nav_button("find-location-symbolic", "Search", nav, Route::Search);
         {
             let search = search.clone();
             search_button.connect_clicked(move |_| {
@@ -129,7 +109,7 @@ impl Sidebar {
         list.append(&recent);
 
         let liked_songs =
-            Self::nav_button("emblem-favorite-symbolic", "Liked Songs", nav, Route::LikedSongs);
+            Self::nav_button("starred-symbolic", "Liked Songs", nav, Route::LikedSongs);
         buttons.push((Section::LikedSongs, liked_songs.clone()));
         list.append(&liked_songs);
 
@@ -139,11 +119,11 @@ impl Sidebar {
         list.append(&liked_albums);
 
         list.append(&heading("LIBRARY"));
-        let artists = Self::nav_button("system-users-symbolic", "Artists", nav, Route::Artists);
+        let artists = Self::nav_button("avatar-default-symbolic", "Artists", nav, Route::Artists);
         buttons.push((Section::Artists, artists.clone()));
         list.append(&artists);
 
-        let albums = Self::nav_button("view-grid-symbolic", "Albums", nav, Route::Albums);
+        let albums = Self::nav_button("media-optical-cd-audio-symbolic", "Albums", nav, Route::Albums);
         buttons.push((Section::Albums, albums.clone()));
         list.append(&albums);
 
@@ -199,7 +179,7 @@ impl Sidebar {
         );
     }
 
-    pub fn load_playlists(&self) {
+    pub fn load_playlists(self: &Rc<Self>) {
         let generation = self.playlists_generation.get().wrapping_add(1);
         self.playlists_generation.set(generation);
 
@@ -211,6 +191,7 @@ impl Sidebar {
         let playlist_buttons = self.playlist_buttons.clone();
         let generation_slot = self.playlists_generation.clone();
         let active_section = self.active_section.clone();
+        let weak_self = Rc::downgrade(self);
 
         crate::ui::spawn_task(
             async move { api::get_playlists(&client).await },
@@ -238,21 +219,21 @@ impl Sidebar {
                     Ok(playlists) => {
                         if playlists.is_empty() {
                             box_weak.append(&placeholder("No playlists"));
-                            return;
+                        } else {
+                            for playlist in playlists {
+                                let button =
+                                    Self::playlist_button(&nav, &playlist.name, &playlist.id);
+                                playlist_buttons
+                                    .borrow_mut()
+                                    .push((playlist.id.clone(), button.clone()));
+                                box_weak.append(&button);
+                            }
+                            apply_active(
+                                active_section.borrow().as_ref(),
+                                &[],
+                                &playlist_buttons.borrow(),
+                            );
                         }
-                        for playlist in playlists {
-                            let button =
-                                Self::playlist_button(&nav, &playlist.name, &playlist.id);
-                            playlist_buttons
-                                .borrow_mut()
-                                .push((playlist.id.clone(), button.clone()));
-                            box_weak.append(&button);
-                        }
-                        apply_active(
-                            active_section.borrow().as_ref(),
-                            &[],
-                            &playlist_buttons.borrow(),
-                        );
                     }
                     Err(err) => {
                         if err.downcast_ref::<Unauthorized>().is_some() {
@@ -264,8 +245,102 @@ impl Sidebar {
                         notice(Some(&message));
                     }
                 }
+                // Creation lives at the bottom of the section so it is
+                // reachable whether the server has playlists or not.
+                if let Some(sidebar) = weak_self.upgrade() {
+                    box_weak.append(&sidebar.new_playlist_button());
+                }
             },
         );
+    }
+
+    fn new_playlist_button(self: &Rc<Self>) -> Button {
+        let button = Button::new();
+        button.add_css_class("jg-nav-btn");
+        button.add_css_class("jg-playlist-new");
+
+        let body = GtkBox::new(Orientation::Horizontal, 9);
+        let icon = Image::from_icon_name("list-add-symbolic");
+        icon.add_css_class("jg-nav-icon");
+        let text = Label::builder()
+            .label("New playlist")
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        text.add_css_class("jg-nav-label");
+        body.append(&icon);
+        body.append(&text);
+        button.set_child(Some(&body));
+
+        let popover = Popover::new();
+        popover.add_css_class("jg-menu");
+        popover.set_parent(&button);
+
+        let form = GtkBox::new(Orientation::Vertical, 6);
+        let entry = Entry::new();
+        entry.set_placeholder_text(Some("Playlist name"));
+        let create = Button::with_label("Create");
+        create.add_css_class("jg-btn");
+        create.add_css_class("jg-btn-primary");
+        form.append(&entry);
+        form.append(&create);
+        popover.set_child(Some(&form));
+
+        {
+            let popover = popover.clone();
+            button.connect_clicked(move |_| popover.popup());
+        }
+        {
+            let popover = popover.downgrade();
+            button.connect_destroy(move |_| {
+                if let Some(popover) = popover.upgrade() {
+                    popover.unparent();
+                }
+            });
+        }
+        {
+            let client = self.client.clone();
+            let notice = self.notice.clone();
+            let on_logout = self.on_logout.clone();
+            let weak_self = Rc::downgrade(self);
+            let entry = entry.clone();
+            let popover = popover.downgrade();
+            create.connect_clicked(move |_| {
+                let name = entry.text().to_string();
+                let name = name.trim();
+                if name.is_empty() {
+                    return;
+                }
+                let name = name.to_string();
+                if let Some(popover) = popover.upgrade() {
+                    popover.popdown();
+                }
+                let client = client.clone();
+                let notice = notice.clone();
+                let on_logout = on_logout.clone();
+                let weak_self = weak_self.clone();
+                crate::ui::spawn_task(
+                    async move { api::create_playlist(&client, &name, &[]).await },
+                    move |result| match result {
+                        Ok(_) => {
+                            if let Some(sidebar) = weak_self.upgrade() {
+                                sidebar.load_playlists();
+                            }
+                        }
+                        Err(err) => {
+                            if err.downcast_ref::<Unauthorized>().is_some() {
+                                on_logout();
+                            } else {
+                                let message =
+                                    format!("Could not create playlist: {err:#}");
+                                notice(Some(&message));
+                            }
+                        }
+                    },
+                );
+            });
+        }
+        button
     }
 
     fn playlist_button(nav: &Rc<Navigator>, name: &str, id: &str) -> Button {
@@ -281,7 +356,7 @@ impl Sidebar {
         button.set_tooltip_text(Some(label_text));
 
         let body = GtkBox::new(Orientation::Horizontal, 9);
-        let icon = Image::from_icon_name("view-list-symbolic");
+        let icon = Image::from_icon_name("media-playlist-consecutive-symbolic");
         icon.add_css_class("jg-nav-icon");
         let text = Label::builder()
             .label(label_text)

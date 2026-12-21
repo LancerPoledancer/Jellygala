@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, FlowBox, GestureClick, Label, ListBox, ListBoxRow, Orientation,
-    Picture, PolicyType, Popover, ScrolledWindow, SelectionMode,
+    Align, Box as GtkBox, Button, Entry, FlowBox, GestureClick, Label, ListBox, ListBoxRow,
+    Orientation, Picture, PolicyType, Popover, ScrolledWindow, SelectionMode,
 };
 
 use crate::jellyfin::api::{self, Album, Artist, Track};
@@ -335,6 +335,9 @@ pub struct TrackListOptions {
     pub remove_on_unfavorite: bool,
     pub source: PlaybackSource,
     pub on_tracks_changed: Option<Rc<dyn Fn(usize)>>,
+    /// When set, every row gets a remove button that drops the row and hands
+    /// the track to this callback (for example, to remove it server-side).
+    pub on_remove: Option<Rc<dyn Fn(Track)>>,
 }
 
 impl TrackListOptions {
@@ -346,6 +349,7 @@ impl TrackListOptions {
             remove_on_unfavorite: false,
             source: PlaybackSource::Mixed,
             on_tracks_changed: None,
+            on_remove: None,
         }
     }
 
@@ -357,6 +361,7 @@ impl TrackListOptions {
             remove_on_unfavorite: false,
             source: PlaybackSource::Album(context),
             on_tracks_changed: None,
+            on_remove: None,
         }
     }
 }
@@ -499,6 +504,28 @@ pub fn build_track_list(
             });
             body.append(&heart);
 
+            if let Some(on_remove) = options.on_remove.clone() {
+                let remove = Button::with_label("×");
+                remove.add_css_class("jg-queue-remove");
+                remove.set_tooltip_text(Some("Remove from the playlist"));
+                {
+                    let row_weak = row.downgrade();
+                    let list_weak = list.downgrade();
+                    let track = track.clone();
+                    remove.connect_clicked(move |_| {
+                        if let (Some(row), Some(list)) =
+                            (row_weak.upgrade(), list_weak.upgrade())
+                        {
+                            if row.parent().is_some() {
+                                list.remove(&row);
+                            }
+                        }
+                        on_remove(track.clone());
+                    });
+                }
+                body.append(&remove);
+            }
+
             list.append(&row);
         }
     }
@@ -530,8 +557,11 @@ pub fn build_track_list(
         play_next.add_css_class("jg-menu-item");
         let add_queue = Button::with_label("Add to queue");
         add_queue.add_css_class("jg-menu-item");
+        let add_playlist = Button::with_label("Add to playlist…");
+        add_playlist.add_css_class("jg-menu-item");
         menu_box.append(&play_next);
         menu_box.append(&add_queue);
+        menu_box.append(&add_playlist);
 
         let target: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
 
@@ -589,6 +619,22 @@ pub fn build_track_list(
                 }
             });
         }
+        {
+            let ctx = ctx.clone();
+            let tracks = tracks.clone();
+            let target = target.clone();
+            let menu = menu.clone();
+            let menu_box = menu_box.clone();
+            add_playlist.connect_clicked(move |_| {
+                let Some(index) = *target.borrow() else {
+                    return;
+                };
+                let track = tracks.borrow().get(index).cloned();
+                if let Some(track) = track {
+                    show_playlist_chooser(&ctx, &menu, &menu_box, &track);
+                }
+            });
+        }
     }
 
     // Now-playing highlight.
@@ -612,6 +658,138 @@ pub fn build_track_list(
     );
 
     list
+}
+
+fn report_playlist_error(ctx: &UiContext, action: &str, err: &anyhow::Error) {
+    if err.downcast_ref::<Unauthorized>().is_some() {
+        (ctx.on_logout)();
+    } else {
+        let message = format!("Could not {action}: {err:#}");
+        (ctx.notice)(Some(&message));
+    }
+}
+
+/// Replaces the track context menu with a Jellyfin playlist picker for
+/// `track`: create a new playlist seeded with it, or append it to one.
+fn show_playlist_chooser(ctx: &UiContext, menu: &Popover, menu_box: &GtkBox, track: &Track) {
+    while let Some(child) = menu_box.first_child() {
+        menu_box.remove(&child);
+    }
+
+    let heading = Label::builder().label("Add to playlist").xalign(0.0).build();
+    heading.add_css_class("jg-menu-heading");
+    menu_box.append(&heading);
+
+    let entry = Entry::new();
+    entry.set_placeholder_text(Some("New playlist name"));
+    entry.set_hexpand(true);
+    let create = Button::with_label("Create");
+    create.add_css_class("jg-menu-item");
+    let new_row = GtkBox::new(Orientation::Horizontal, 6);
+    new_row.append(&entry);
+    new_row.append(&create);
+    menu_box.append(&new_row);
+
+    let track_id = track.id.clone();
+
+    {
+        let ctx = ctx.clone();
+        let menu = menu.downgrade();
+        let track_id = track_id.clone();
+        create.connect_clicked(move |_| {
+            let name = entry.text().to_string();
+            let name = name.trim().to_string();
+            if name.is_empty() {
+                return;
+            }
+            if let Some(menu) = menu.upgrade() {
+                menu.popdown();
+            }
+            let client = ctx.client.clone();
+            let ctx_done = ctx.clone();
+            let track_id = track_id.clone();
+            spawn_task(
+                async move {
+                    api::create_playlist(&client, &name, std::slice::from_ref(&track_id)).await
+                },
+                move |result| match result {
+                    Ok(_) => ctx_done.nav.refresh_playlists(),
+                    Err(err) => report_playlist_error(&ctx_done, "create playlist", &err),
+                },
+            );
+        });
+    }
+
+    let client = ctx.client.clone();
+    let ctx_done = ctx.clone();
+    let weak_box = menu_box.downgrade();
+    let weak_menu = menu.downgrade();
+    spawn_task(
+        async move { api::get_playlists(&client).await },
+        move |result| {
+            let Some(menu_box) = weak_box.upgrade() else {
+                return;
+            };
+            match result {
+                Ok(playlists) => {
+                    if playlists.is_empty() {
+                        let empty = Label::builder().label("No playlists yet").xalign(0.0).build();
+                        empty.add_css_class("jg-empty");
+                        menu_box.append(&empty);
+                    }
+                    for playlist in playlists {
+                        let button = Button::with_label(&playlist.name);
+                        button.add_css_class("jg-menu-item");
+                        button.set_halign(Align::Fill);
+                        {
+                            let ctx = ctx_done.clone();
+                            let weak_menu = weak_menu.clone();
+                            let track_id = track_id.clone();
+                            let playlist_id = playlist.id.clone();
+                            button.connect_clicked(move |_| {
+                                if let Some(menu) = weak_menu.upgrade() {
+                                    menu.popdown();
+                                }
+                                let client = ctx.client.clone();
+                                let ctx_done = ctx.clone();
+                                let track_id = track_id.clone();
+                                let playlist_id = playlist_id.clone();
+                                spawn_task(
+                                    async move {
+                                        api::add_to_playlist(
+                                            &client,
+                                            &playlist_id,
+                                            std::slice::from_ref(&track_id),
+                                        )
+                                        .await
+                                    },
+                                    move |result| {
+                                        if let Err(err) = result {
+                                            report_playlist_error(
+                                                &ctx_done,
+                                                "add to playlist",
+                                                &err,
+                                            );
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                        menu_box.append(&button);
+                    }
+                }
+                Err(err) => {
+                    let label = Label::builder()
+                        .label("Could not load playlists")
+                        .xalign(0.0)
+                        .build();
+                    label.add_css_class("jg-empty");
+                    menu_box.append(&label);
+                    report_playlist_error(&ctx_done, "load playlists", &err);
+                }
+            }
+        },
+    );
 }
 
 pub fn album_ref_card(ctx: &UiContext, album: &AlbumRef, size: u32) -> Button {
