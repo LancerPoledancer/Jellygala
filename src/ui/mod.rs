@@ -5,6 +5,7 @@ pub mod browse;
 pub mod login;
 pub mod playback;
 pub mod queue;
+pub mod sigil_slider;
 pub mod window_controls;
 
 use std::cell::RefCell;

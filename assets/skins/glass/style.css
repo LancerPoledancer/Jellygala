@@ -19,6 +19,7 @@ window.jg-window {
   --jg-accent-strong: #cfe0ff;
   --jg-accent-wash: rgba(156, 194, 255, 0.16);
   --jg-accent-ink: #0b1524;
+  --jg-sigil: #b6d2ff;
   --jg-danger: #ff9aa4;
   --jg-success: #8be5c4;
   --jg-radius: 12px;
@@ -50,6 +51,7 @@ window.jg-window.jg-theme-light {
   --jg-accent-strong: #1c4fae;
   --jg-accent-wash: rgba(47, 107, 216, 0.12);
   --jg-accent-ink: #ffffff;
+  --jg-sigil: #3f78d8;
   --jg-danger: #b02a37;
   --jg-success: #1f7a5c;
   --jg-shadow: 0 18px 42px rgba(31, 45, 66, 0.16);
@@ -242,58 +244,6 @@ button.jg-play {
   box-shadow: 0 8px 22px rgba(90, 140, 230, 0.35);
 }
 
-.jg-seek scale trough,
-.jg-volume scale trough {
-  border-radius: 999px;
-  background-color: var(--jg-sunken);
-  min-height: 5px;
-}
-
-.jg-seek scale highlight,
-.jg-volume scale highlight {
-  border-radius: 2px;
-  background-image: linear-gradient(to right, var(--jg-accent), var(--jg-accent-strong));
-}
-
-.jg-seek scale trough,
-.jg-volume scale trough {
-  min-height: 4px;
-  border-radius: 2px;
-  background-color: var(--jg-sunken);
-  border: none;
-}
-
-.jg-seek-scale-sigil scale trough,
-.jg-volume-scale-sigil scale trough {
-  min-height: 4px;
-  border-radius: 2px;
-  background-color: var(--jg-sunken);
-  border: none;
-}
-
-.jg-seek scale highlight,
-.jg-volume scale highlight,
-.jg-seek-scale-sigil scale highlight,
-.jg-volume-scale-sigil scale highlight {
-  border-radius: 2px;
-  background-image: linear-gradient(to right, var(--jg-accent), var(--jg-accent-strong));
-}
-
-.jg-seek-scale-sigil scale slider,
-.jg-volume-scale-sigil scale slider {
-  border-radius: 999px;
-  background-color: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35),
-              0 0 12px rgba(255, 204, 212, 0.25);
-  color: var(--jg-accent-ink);
-  font-size: 14px;
-  line-height: 1;
-}
-
-.jg-volume scale slider {
-  background-color: var(--jg-accent-strong);
-}
-
 /* ---------- Transport ---------- */
 
 .jg-transport {
@@ -482,28 +432,4 @@ popover.jg-menu checkbutton.jg-menu-check {
   font-size: 12px;
   letter-spacing: 0;
   text-transform: none;
-}
-
-.jg-theme-light .jg-seek-scale-sigil scale slider,
-.jg-theme-light .jg-volume-scale-sigil scale slider {
-  box-shadow: 0 0 14px rgba(255, 204, 212, 0.55),
-              0 2px 10px rgba(0, 0, 0, 0.55),
-              0 0 0 1px rgba(255, 204, 212, 0.25);
-  color: var(--jg-accent-ink);
-}
-
-.jg-theme-light .jg-volume-scale-sigil scale slider {
-  box-shadow: 0 0 16px rgba(255, 204, 212, 0.65),
-              0 2px 12px rgba(0, 0, 0, 0.65),
-              0 0 0 1px rgba(255, 204, 212, 0.35);
-}
-
-.jg-theme-light .jg-seek-scale-sigil scale slider .sigil-icon,
-.jg-theme-light .jg-volume-scale-sigil scale slider .sigil-icon {
-  color: var(--jg-text);
-}
-
-.jg-theme-light .jg-volume-scale-sigil scale slider .sigil-flame {
-  color: var(--jg-text);
-  filter: brightness(1.15);
 }

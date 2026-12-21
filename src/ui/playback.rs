@@ -10,6 +10,7 @@ use crate::jellyfin::client::Client;
 use crate::playback_controller::{PlaybackController, PlaybackSnapshot};
 use crate::queue::RepeatMode;
 use crate::ui::art::ArtCache;
+use crate::ui::sigil_slider::{self, SigilKind};
 use crate::ui::SnapshotBus;
 
 const ART_SIZE: u32 = 96;
@@ -92,9 +93,11 @@ impl PlaybackBar {
         let mute = icon_button("audio-volume-high-symbolic", "Mute");
         let volume = Scale::with_range(Orientation::Horizontal, 0.0, 1.0, 0.01);
         volume.set_draw_value(false);
-        volume.set_width_request(96);
         volume.set_valign(Align::Center);
-        volume.add_css_class("jg-volume jg-volume-scale-sigil");
+        volume.add_css_class("jg-volume");
+        let volume_rail = sigil_slider::wrap(&volume, SigilKind::Volume);
+        volume_rail.set_size_request(112, 42);
+        volume_rail.set_valign(Align::Center);
 
         let queue_button = Button::builder()
             .icon_name("view-list-symbolic")
@@ -117,7 +120,7 @@ impl PlaybackBar {
         row1.append(&next);
         row1.append(&repeat);
         row1.append(&mute);
-        row1.append(&volume);
+        row1.append(&volume_rail);
         row1.append(&queue_box);
 
         // ----- second row: elapsed time and seek rail -----
@@ -133,11 +136,15 @@ impl PlaybackBar {
         seek.set_draw_value(false);
         seek.set_hexpand(true);
         seek.set_sensitive(false);
-        seek.add_css_class("jg-seek jg-seek-scale-sigil");
+        seek.add_css_class("jg-seek");
+        let seek_rail = sigil_slider::wrap(&seek, SigilKind::Seek);
+        seek_rail.set_hexpand(true);
+        seek_rail.set_size_request(-1, 42);
+        seek_rail.set_valign(Align::Center);
 
         let row2 = GtkBox::new(Orientation::Horizontal, 10);
         row2.append(&time);
-        row2.append(&seek);
+        row2.append(&seek_rail);
 
         root.append(&row1);
         root.append(&row2);
