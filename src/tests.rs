@@ -562,8 +562,8 @@ fn player_streams_with_auth_header_and_controls() {
     let server = MockServer::start(mock_handler);
     let player = Player::new().expect("create player");
 
-    let uri = format!("{}/audio/track-1/stream", server.base_url());
     let test_client = Client::new(&server.base_url(), Some(TEST_TOKEN), Some("user-1")).unwrap();
+    let uri = test_client.stream_url("track-1");
     player
         .play(&uri, test_client.authorization_header())
         .expect("start playback");
@@ -574,7 +574,9 @@ fn player_streams_with_auth_header_and_controls() {
     while Instant::now() < deadline {
         let requests = server.requests();
         if requests.iter().any(|request| {
-            request.path() == "/audio/track-1/stream" && has_token_auth(request, TEST_TOKEN)
+            request.path() == "/audio/track-1/stream"
+                && request.query("static").as_deref() == Some("true")
+                && has_token_auth(request, TEST_TOKEN)
         }) {
             saw_header = true;
         }

@@ -234,6 +234,16 @@ pub fn build(
 
     let controller = Rc::new(PlaybackController::new(player, client.clone()));
     controller.install();
+    // Logging out or bouncing on an expired session should close the current
+    // Jellyfin playback session before the page is torn down.
+    let on_logout: Rc<dyn Fn()> = {
+        let controller = controller.clone();
+        let on_logout = on_logout.clone();
+        Rc::new(move || {
+            controller.stop();
+            on_logout();
+        })
+    };
     let bus = SnapshotBus::new();
     {
         let bus = bus.clone();
@@ -382,10 +392,14 @@ pub fn build(
     let playback = PlaybackBar::new(controller.clone(), client.clone(), bus, art, on_queue);
 
     let close_queue: Rc<dyn Fn()> = {
-        let queue_holder = queue_holder.clone();
+        // Weak so the panel's close button does not form an Rc cycle with
+        // `queue_holder` that would keep the controller alive after teardown.
+        let queue_holder = Rc::downgrade(&queue_holder);
         Rc::new(move || {
-            if let Some(queue) = queue_holder.borrow().as_ref() {
-                queue.close();
+            if let Some(holder) = queue_holder.upgrade() {
+                if let Some(queue) = holder.borrow().as_ref() {
+                    queue.close();
+                }
             }
         })
     };

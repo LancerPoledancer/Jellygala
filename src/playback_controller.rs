@@ -147,6 +147,9 @@ pub struct PlaybackController {
 
 impl Drop for PlaybackController {
     fn drop(&mut self) {
+        // Close any still-active playback session when the browse page goes
+        // away (e.g. the window is closed).
+        self.report_stopped(None, false);
         if let Some(source) = self.progress_timer.take() {
             source.remove();
         }
@@ -408,7 +411,12 @@ impl PlaybackController {
     }
 
     pub fn duration_secs(&self) -> Option<u64> {
-        self.player.duration_secs()
+        self.player.duration_secs().or_else(|| {
+            self.queue
+                .borrow()
+                .current_item()
+                .and_then(|item| item.track.duration_secs)
+        })
     }
 
     pub fn has_track(&self) -> bool {
@@ -469,11 +477,15 @@ impl PlaybackController {
     }
 
     fn report_progress_with_position(&self, position_override: Option<u64>) {
+        let player_duration = self.player.duration_ticks();
         let snapshot = {
-            let active = self.active_report.borrow();
-            let Some(active) = active.as_ref() else {
+            let mut active = self.active_report.borrow_mut();
+            let Some(active) = active.as_mut() else {
                 return;
             };
+            if active.duration_ticks.is_none() {
+                active.duration_ticks = player_duration;
+            }
             let position = position_override
                 .or_else(|| self.player.position_ticks())
                 .unwrap_or(active.last_position_ticks);

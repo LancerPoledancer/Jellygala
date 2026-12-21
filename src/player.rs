@@ -209,6 +209,13 @@ impl Player {
             .map(|time| time.seconds())
     }
 
+    /// Track duration in Jellyfin ticks (100 ns units), when the stream exposes it.
+    pub fn duration_ticks(&self) -> Option<u64> {
+        self.playbin
+            .query_duration::<gst::ClockTime>()
+            .map(|time| time.nseconds() / 100)
+    }
+
     pub fn seek(&self, seconds: u64) {
         if !self.has_track.get() {
             return;

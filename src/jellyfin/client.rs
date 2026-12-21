@@ -108,8 +108,12 @@ impl Client {
             .ok_or_else(|| anyhow!("no user id in session"))
     }
 
+    /// Direct-stream URL for a track. `static=true` serves the original file
+    /// with a known length and range support, so GStreamer can report a
+    /// duration and seek; without it Jellyfin transcodes to a chunked stream
+    /// whose duration is unknown and which cannot be seeked.
     pub fn stream_url(&self, item_id: &str) -> String {
-        format!("{}/audio/{}/stream", self.base_url, item_id)
+        format!("{}/audio/{}/stream?static=true", self.base_url, item_id)
     }
 
     pub async fn get_json<T: DeserializeOwned>(

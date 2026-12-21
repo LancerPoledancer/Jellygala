@@ -17,20 +17,25 @@ const ART_SIZE: u32 = 96;
 /// Two-row transport console at the bottom of the browse view.
 pub struct PlaybackBar {
     pub root: GtkBox,
-    title: Label,
-    artist: Label,
-    cover: Picture,
-    play: Button,
-    shuffle: Button,
-    repeat: Button,
-    queue_count: Label,
-    seek: Scale,
-    time: Label,
-    volume: Scale,
-    mute: Button,
+}
+
+/// Widget handles kept weak so the snapshot subscription does not keep the
+/// transport widgets (and through their signal handlers, the controller) alive
+/// after the browse page is torn down.
+#[derive(Clone)]
+struct PlaybackBarView {
+    title: glib::WeakRef<Label>,
+    artist: glib::WeakRef<Label>,
+    cover: glib::WeakRef<Picture>,
+    shuffle: glib::WeakRef<Button>,
+    repeat: glib::WeakRef<Button>,
+    queue_count: glib::WeakRef<Label>,
+    volume: glib::WeakRef<Scale>,
+    mute: glib::WeakRef<Button>,
     client: Client,
-    cover_album: RefCell<Option<String>>,
+    cover_album: Rc<RefCell<Option<String>>>,
     updating_volume: Rc<Cell<bool>>,
+    art: ArtCache,
 }
 
 impl PlaybackBar {
@@ -40,7 +45,7 @@ impl PlaybackBar {
         bus: &SnapshotBus,
         art: &ArtCache,
         on_queue: Rc<dyn Fn()>,
-    ) -> Rc<Self> {
+    ) -> Self {
         let root = GtkBox::new(Orientation::Vertical, 6);
         root.add_css_class("jg-transport");
 
@@ -216,45 +221,47 @@ impl PlaybackBar {
             });
         }
 
-        let bar = Rc::new(Self {
-            root,
-            title,
-            artist,
-            cover,
-            play,
-            shuffle,
-            repeat,
-            queue_count,
-            seek,
-            time,
-            volume,
-            mute,
+        let cover_album = Rc::new(RefCell::new(None));
+        let view = PlaybackBarView {
+            title: title.downgrade(),
+            artist: artist.downgrade(),
+            cover: cover.downgrade(),
+            shuffle: shuffle.downgrade(),
+            repeat: repeat.downgrade(),
+            queue_count: queue_count.downgrade(),
+            volume: volume.downgrade(),
+            mute: mute.downgrade(),
             client,
-            cover_album: RefCell::new(None),
+            cover_album,
             updating_volume,
-        });
+            art: art.clone(),
+        };
 
-        bar.update(&controller.snapshot(), art);
+        view.update(&controller.snapshot());
 
         {
-            let weak = Rc::downgrade(&bar);
-            let art = art.clone();
-            bus.subscribe(move |snapshot| {
-                if let Some(bar) = weak.upgrade() {
-                    bar.update(snapshot, &art);
-                }
-            });
+            let view = view.clone();
+            bus.subscribe(move |snapshot| view.update(snapshot));
         }
 
         // Position and play/pause state are polled; queue changes arrive on
-        // the snapshot bus.
+        // the snapshot bus. The handles are weak so the repeating timer ends
+        // once the browse page (and its controller) is gone.
         {
-            let controller = controller.clone();
-            let play = bar.play.clone();
-            let seek = bar.seek.clone();
-            let time = bar.time.clone();
+            let weak_controller = Rc::downgrade(&controller);
+            let play = play.downgrade();
+            let seek = seek.downgrade();
+            let time = time.downgrade();
             let seeking_until = seeking_until.clone();
             glib::timeout_add_local(Duration::from_millis(250), move || {
+                let Some(controller) = weak_controller.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                let (Some(play), Some(seek), Some(time)) =
+                    (play.upgrade(), seek.upgrade(), time.upgrade())
+                else {
+                    return glib::ControlFlow::Break;
+                };
                 let icon = if controller.is_playing() {
                     "media-playback-pause-symbolic"
                 } else {
@@ -297,68 +304,92 @@ impl PlaybackBar {
             });
         }
 
-        bar
+        Self { root }
     }
+}
 
-    fn update(&self, snapshot: &PlaybackSnapshot, art: &ArtCache) {
+impl PlaybackBarView {
+    fn update(&self, snapshot: &PlaybackSnapshot) {
+        let (
+            Some(title),
+            Some(artist),
+            Some(cover),
+            Some(shuffle),
+            Some(repeat),
+            Some(queue_count),
+            Some(volume),
+            Some(mute),
+        ) = (
+            self.title.upgrade(),
+            self.artist.upgrade(),
+            self.cover.upgrade(),
+            self.shuffle.upgrade(),
+            self.repeat.upgrade(),
+            self.queue_count.upgrade(),
+            self.volume.upgrade(),
+            self.mute.upgrade(),
+        )
+        else {
+            return;
+        };
+
         match snapshot.current_item() {
             Some(item) => {
-                self.title.set_label(&item.track.title);
-                self.artist
-                    .set_label(&format!("{} — {}", item.track.artist, item.track.album));
+                title.set_label(&item.track.title);
+                artist.set_label(&format!("{} — {}", item.track.artist, item.track.album));
                 match &item.track.album_id {
                     Some(album_id) => {
                         let changed = self.cover_album.borrow().as_deref() != Some(album_id);
                         if changed {
                             *self.cover_album.borrow_mut() = Some(album_id.clone());
-                            self.cover.set_visible(false);
-                            let cover = self.cover.clone();
-                            art.load(&self.client, album_id, ART_SIZE, move |texture| {
-                                if let Some(texture) = texture {
-                                    cover.set_paintable(Some(&texture));
-                                    cover.set_visible(true);
-                                }
-                            });
+                            cover.set_visible(false);
+                            let cover_for_load = cover.clone();
+                            self.art
+                                .load(&self.client, album_id, ART_SIZE, move |texture| {
+                                    if let Some(texture) = texture {
+                                        cover_for_load.set_paintable(Some(&texture));
+                                        cover_for_load.set_visible(true);
+                                    }
+                                });
                         }
                     }
                     None => {
                         *self.cover_album.borrow_mut() = None;
-                        self.cover.set_visible(false);
+                        cover.set_visible(false);
                     }
                 }
             }
             None => {
-                self.title.set_label("Nothing playing");
-                self.artist.set_label("Choose a track from the archive");
+                title.set_label("Nothing playing");
+                artist.set_label("Choose a track from the archive");
                 *self.cover_album.borrow_mut() = None;
-                self.cover.set_visible(false);
+                cover.set_visible(false);
             }
         }
 
         if snapshot.shuffle {
-            self.shuffle.add_css_class("active");
+            shuffle.add_css_class("active");
         } else {
-            self.shuffle.remove_css_class("active");
+            shuffle.remove_css_class("active");
         }
 
         let repeat_icon = match snapshot.repeat {
             RepeatMode::One => "media-playlist-repeat-song-symbolic",
             _ => "media-playlist-repeat-symbolic",
         };
-        self.repeat.set_icon_name(repeat_icon);
+        repeat.set_icon_name(repeat_icon);
         if snapshot.repeat.is_active() {
-            self.repeat.add_css_class("active");
+            repeat.add_css_class("active");
         } else {
-            self.repeat.remove_css_class("active");
+            repeat.remove_css_class("active");
         }
-        self.repeat.set_tooltip_text(Some(snapshot.repeat.label()));
+        repeat.set_tooltip_text(Some(snapshot.repeat.label()));
 
-        self.queue_count
-            .set_label(&snapshot.items.len().to_string());
+        queue_count.set_label(&snapshot.items.len().to_string());
 
-        if (self.volume.value() - snapshot.volume).abs() > 0.002 {
+        if (volume.value() - snapshot.volume).abs() > 0.002 {
             self.updating_volume.set(true);
-            self.volume.set_value(snapshot.volume);
+            volume.set_value(snapshot.volume);
             self.updating_volume.set(false);
         }
         let muted = snapshot.volume <= 0.001;
@@ -367,11 +398,10 @@ impl PlaybackBar {
         } else {
             "audio-volume-high-symbolic"
         };
-        if self.mute.icon_name().as_deref() != Some(icon) {
-            self.mute.set_icon_name(icon);
+        if mute.icon_name().as_deref() != Some(icon) {
+            mute.set_icon_name(icon);
         }
-        self.mute
-            .set_tooltip_text(Some(if muted { "Unmute" } else { "Mute" }));
+        mute.set_tooltip_text(Some(if muted { "Unmute" } else { "Mute" }));
     }
 }
 
