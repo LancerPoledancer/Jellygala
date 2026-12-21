@@ -92,8 +92,8 @@ window.jg-window.jg-theme-light {
 }
 
 headerbar.jg-header {
-  min-height: 48px;
-  padding: 0 10px;
+  min-height: 30px;
+  padding: 0 8px;
   background-color: var(--jg-bg);
   background-image: none;
   border: none;
@@ -157,11 +157,12 @@ button.jg-window-control-close:active {
   color: var(--jg-muted);
 }
 
-/* Strip under the decoration: sigil, search, account, settings. */
+/* Strip under the decoration: sigil, search, account, settings. Mostly
+ * transparent so the window background shows through and it blends with the
+ * content below instead of reading as a second titlebar. */
 .jg-toolbar {
   padding: 6px 14px;
-  background-color: var(--jg-bg);
-  border-bottom: 1px solid var(--jg-line);
+  background-color: rgba(0, 0, 0, 0.16);
 }
 
 .jg-brand {
@@ -175,7 +176,7 @@ button.jg-window-control-close:active {
 
 .jg-wordmark {
   font-family: var(--jg-font-display);
-  font-size: 17px;
+  font-size: 15px;
   letter-spacing: var(--jg-display-tracking);
   color: var(--jg-text);
 }

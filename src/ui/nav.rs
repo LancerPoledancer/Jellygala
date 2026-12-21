@@ -12,8 +12,8 @@ use std::rc::{Rc, Weak};
 use gtk4::prelude::*;
 use gtk4::Box as GtkBox;
 
-use crate::jellyfin::api::{Album, Playlist, Track};
-use crate::jellyfin::client::{Client, Unauthorized};
+use crate::jellyfin::api::{Album, Track};
+use crate::jellyfin::client::Client;
 use crate::playback_controller::PlaybackController;
 use crate::ui::art::ArtCache;
 use crate::ui::{home, library, sidebar::Sidebar, Notice, SnapshotBus};
@@ -53,15 +53,6 @@ pub struct PlaylistRef {
     pub name: String,
 }
 
-impl PlaylistRef {
-    pub fn from_playlist(playlist: &Playlist) -> Self {
-        Self {
-            id: playlist.id.clone(),
-            name: playlist.name.clone(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Home,
@@ -88,11 +79,13 @@ pub enum Section {
     Playlist(String),
 }
 
-/// Shared, observable search text. The sidebar owns the entry, while the
+type SearchListener = Rc<dyn Fn(&str)>;
+
+/// Shared, observable search text. The toolbar owns the entry, while the
 /// Search page subscribes to changes without re-rendering the route.
 pub struct SearchModel {
     text: RefCell<String>,
-    listeners: RefCell<Vec<(u64, Rc<dyn Fn(&str)>)>>,
+    listeners: RefCell<Vec<(u64, SearchListener)>>,
     next_id: Cell<u64>,
 }
 
@@ -165,28 +158,6 @@ impl UiContext {
 
     pub fn back(&self) {
         self.nav.back();
-    }
-
-    pub fn open_root(&self, route: Route, section: Section) {
-        self.nav.open_root(route, section);
-    }
-
-    /// Schedules a refresh so it happens after the current signal handler
-    /// (for example a heart click) has finished unwinding.
-    pub fn reload_soon(&self) {
-        let nav = self.nav.clone();
-        glib::idle_add_local_once(move || nav.refresh());
-    }
-
-    pub fn report_load_error(&self, target: &gtk4::Label, prefix: &str, err: &anyhow::Error) -> bool {
-        if err.downcast_ref::<Unauthorized>().is_some() {
-            (self.on_logout)();
-            true
-        } else {
-            target.set_label(&format!("{prefix}: {err:#}"));
-            target.set_visible(true);
-            false
-        }
     }
 }
 
@@ -269,11 +240,6 @@ impl Navigator {
             self.history.borrow_mut().pop();
             self.render();
         }
-    }
-
-    /// Replaces the current page with a freshly built one (refetching data).
-    pub fn refresh(self: &Rc<Self>) {
-        self.render();
     }
 
     /// Switches to the Search section without resetting the typed query.

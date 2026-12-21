@@ -15,14 +15,11 @@ pub mod snapshots;
 pub mod turntable;
 pub mod window_controls;
 
-use std::cell::RefCell;
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
 use tokio::runtime::Runtime;
-
-use crate::playback_controller::PlaybackSnapshot;
 
 /// Callback used to surface errors in the shell's banner.
 pub type Notice = Rc<dyn Fn(Option<&str>)>;

@@ -10,10 +10,6 @@ use super::client::Client;
 pub struct UserData {
     #[serde(default)]
     pub is_favorite: bool,
-    #[serde(default)]
-    pub play_count: Option<u32>,
-    #[serde(default)]
-    pub last_played_date: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -72,8 +68,6 @@ pub struct Playlist {
     pub name: String,
     #[serde(default)]
     pub child_count: Option<u32>,
-    #[serde(default)]
-    pub media_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -353,7 +347,9 @@ pub async fn remove_from_playlist(
 
 /// Deletes a playlist from the server.
 pub async fn delete_playlist(client: &Client, playlist_id: &str) -> Result<()> {
-    let path = format!("/Playlists/{playlist_id}");
+    // Playlists are library items: Jellyfin only exposes POST on
+    // /Playlists/{id} (for updates); deletion goes through /Items/{id}.
+    let path = format!("/Items/{playlist_id}");
     client.delete_no_content(&path, &[]).await
 }
 

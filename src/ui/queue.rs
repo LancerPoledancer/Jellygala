@@ -3,7 +3,6 @@ use std::rc::Rc;
 
 use crate::jellyfin::client::Client;
 use crate::playback_controller::{PlaybackController, PlaybackSnapshot};
-use glib::prelude::*;
 use gtk4::prelude::*;
 use gtk4::{
     Box as GtkBox, Button, Label, ListBox, ListBoxRow, Orientation, Picture, PolicyType, Revealer,

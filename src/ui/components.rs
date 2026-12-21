@@ -31,13 +31,6 @@ pub fn join_meta(parts: &[&str]) -> String {
         .join("  ·  ")
 }
 
-pub fn clear_list(list: &ListBox) {
-    // GtkListBox can own internal children (such as a popover); only iterate rows.
-    while let Some(row) = list.row_at_index(0) {
-        list.remove(&row);
-    }
-}
-
 pub fn clear_box(container: &GtkBox) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
@@ -60,7 +53,6 @@ pub fn back_button(ctx: &UiContext) -> Button {
 pub struct PageHeader {
     pub root: GtkBox,
     pub actions: GtkBox,
-    pub title: Label,
     pub subtitle: Label,
 }
 
@@ -103,7 +95,6 @@ pub fn page_header(ctx: &UiContext, title: &str, subtitle: &str) -> PageHeader {
     PageHeader {
         root,
         actions,
-        title: title_label,
         subtitle: subtitle_label,
     }
 }
