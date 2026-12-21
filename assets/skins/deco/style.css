@@ -581,7 +581,7 @@ popover.jg-menu checkbutton.jg-menu-check {
   box-shadow: inset -14px 0 28px rgba(120, 96, 58, 0.12);
 }
 
-entry.jg-header-search {
+entry.jg-toolbar-search {
   margin-top: 4px;
   border-radius: 2px;
   border: 1px solid rgba(201, 164, 92, 0.32);
@@ -592,14 +592,14 @@ entry.jg-header-search {
   letter-spacing: 0.04em;
 }
 
-.jg-theme-light entry.jg-header-search {
+.jg-theme-light entry.jg-toolbar-search {
   border: 1px solid rgba(125, 95, 40, 0.32);
   background-color: rgba(255, 255, 255, 0.42);
   box-shadow: inset 0 1px 3px rgba(120, 96, 58, 0.18);
 }
 
-entry.jg-header-search:focus-within,
-entry.jg-header-search:focus {
+entry.jg-toolbar-search:focus-within,
+entry.jg-toolbar-search:focus {
   border-color: var(--jg-accent);
   box-shadow:
     inset 0 1px 3px rgba(0, 0, 0, 0.5),

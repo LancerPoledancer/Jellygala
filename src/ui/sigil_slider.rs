@@ -269,14 +269,8 @@ fn draw(
         cr.fill().ok();
     }
 
-    // ----- sigil medallion -----
-    // The loudness still shapes the mark (a quiet ember at silence, a bold
-    // sigil at full volume), but nothing animates.
-    let energy = match kind {
-        SigilKind::Volume => fraction,
-        SigilKind::Seek => 0.55,
-    };
-    draw_medallion(cr, tx, cy, radius, accent, dim, kind, energy);
+    // ----- medallion -----
+    draw_medallion(cr, tx, cy, radius, accent, dim);
 }
 
 fn draw_medallion(
@@ -286,8 +280,6 @@ fn draw_medallion(
     radius: f64,
     accent: Color,
     dim: f64,
-    kind: SigilKind,
-    energy: f64,
 ) {
     // Drop shadow.
     let shadow = cairo::RadialGradient::new(
@@ -328,112 +320,4 @@ fn draw_medallion(
     set_color(cr, accent.lighten(0.22).with_alpha(0.95 * dim));
     cr.arc(tx, cy, radius - 0.8, 0.0, TAU);
     cr.stroke().ok();
-
-    // Inner ring frames the pentagram; the reticle brings its own ring.
-    if kind == SigilKind::Volume {
-        cr.set_line_width(0.9);
-        set_color(cr, accent.lighten(0.05).with_alpha(0.45 * dim));
-        cr.arc(tx, cy, radius * 0.70, 0.0, TAU);
-        cr.stroke().ok();
-    }
-
-    match kind {
-        SigilKind::Seek => draw_reticle(cr, tx, cy, radius, accent, dim),
-        SigilKind::Volume => draw_pentagram(cr, tx, cy, radius, accent, dim, energy),
-    }
-}
-
-/// Gun-sight reticle used by the seek rail: an open ring with cardinal ticks.
-fn draw_reticle(cr: &cairo::Context, tx: f64, cy: f64, radius: f64, accent: Color, dim: f64) {
-    let ring = radius * 0.54;
-
-    // Open reticle ring, broken at the cardinal points.
-    cr.set_line_width(radius * 0.11);
-    set_color(cr, accent.with_alpha(0.95 * dim));
-    for i in 0..4 {
-        let start = i as f64 * std::f64::consts::FRAC_PI_2 + 0.38;
-        let end = (i + 1) as f64 * std::f64::consts::FRAC_PI_2 - 0.38;
-        cr.arc(tx, cy, ring, start, end);
-        cr.stroke().ok();
-    }
-
-    // Cardinal ticks.
-    cr.set_line_width(radius * 0.13);
-    for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
-        cr.move_to(tx + dx * ring * 1.22, cy + dy * ring * 1.22);
-        cr.line_to(tx + dx * ring * 1.62, cy + dy * ring * 1.62);
-        cr.stroke().ok();
-    }
-
-    // Centre dot.
-    set_color(cr, accent.lighten(0.38).with_alpha(dim));
-    cr.arc(tx, cy, radius * 0.08, 0.0, TAU);
-    cr.fill().ok();
-}
-
-/// Refined pentagram for the volume sigil: a crisp five-point star inside a
-/// fine ring, bolder as the loudness rises.
-fn draw_pentagram(
-    cr: &cairo::Context,
-    tx: f64,
-    cy: f64,
-    radius: f64,
-    accent: Color,
-    dim: f64,
-    energy: f64,
-) {
-    let glow_alpha = (0.10 + 0.16 * energy) * dim;
-
-    // Soft aura behind the mark.
-    let aura = cairo::RadialGradient::new(tx, cy, 0.0, tx, cy, radius * 0.9);
-    aura.add_color_stop_rgba(0.0, accent.r, accent.g, accent.b, glow_alpha);
-    aura.add_color_stop_rgba(1.0, accent.r, accent.g, accent.b, 0.0);
-    let _ = cr.set_source(&aura);
-    cr.arc(tx, cy, radius * 0.9, 0.0, TAU);
-    cr.fill().ok();
-
-    // Points of the star, leaning slightly for a hand-set look.
-    let reach = radius * (0.50 + 0.04 * energy);
-    let tilt = -0.28;
-    let mut points = [(0.0, 0.0); 5];
-    for (i, point) in points.iter_mut().enumerate() {
-        let angle = tilt + i as f64 * TAU / 5.0 - std::f64::consts::FRAC_PI_2;
-        *point = (tx + angle.cos() * reach, cy + angle.sin() * reach);
-    }
-
-    // Fine containing ring.
-    cr.set_line_width(0.8);
-    set_color(cr, accent.with_alpha((0.35 + 0.25 * energy) * dim));
-    cr.arc(tx, cy, radius * 0.64, 0.0, TAU);
-    cr.stroke().ok();
-
-    // The star itself, in the classic stroke order.
-    let order = [0usize, 2, 4, 1, 3, 0];
-    for pair in order.windows(2) {
-        let (x1, y1) = points[pair[0]];
-        let (x2, y2) = points[pair[1]];
-        cr.move_to(x1, y1);
-        cr.line_to(x2, y2);
-    }
-    cr.set_line_width(1.1 + 0.5 * energy);
-    set_color(
-        cr,
-        accent.lighten(0.22).with_alpha((0.75 + 0.25 * energy) * dim),
-    );
-    cr.stroke().ok();
-
-    // Vertex studs.
-    set_color(cr, accent.lighten(0.45).with_alpha(0.9 * dim));
-    for point in points {
-        cr.arc(point.0, point.1, 0.9, 0.0, TAU);
-        cr.fill().ok();
-    }
-
-    // Ember at the crossing.
-    set_color(
-        cr,
-        accent.lighten(0.55).with_alpha((0.70 + 0.30 * energy) * dim),
-    );
-    cr.arc(tx, cy, 1.2 + energy * 0.6, 0.0, TAU);
-    cr.fill().ok();
 }

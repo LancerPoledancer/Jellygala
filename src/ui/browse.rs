@@ -92,25 +92,23 @@ pub fn build(
     header.add_css_class("jg-header");
     crate::ui::window_controls::attach(&header, window);
 
+    // The decoration itself only carries the controls and the wordmark.
+    let wordmark = Label::new(Some("Jellygala"));
+    wordmark.add_css_class("jg-wordmark");
+    header.set_title_widget(Some(&wordmark));
+    window.set_titlebar(Some(&header));
+    window.set_title(Some("Jellygala"));
+
+    // ----- toolbar: sigil, search, account, settings -----
+
     let sigil = Image::new();
     sigil.add_css_class("jg-sigil");
     sigil.set_visible(false);
 
-    let wordmark = Label::new(Some("Jellygala"));
-    wordmark.add_css_class("jg-wordmark");
     let search = SearchEntry::new();
-    search.add_css_class("jg-header-search");
+    search.add_css_class("jg-toolbar-search");
     search.set_placeholder_text(Some("Search the archive…"));
-    search.set_size_request(300, -1);
-    let brand_text = GtkBox::new(Orientation::Vertical, 0);
-    brand_text.set_valign(Align::Center);
-    brand_text.append(&wordmark);
-    brand_text.append(&search);
-    let brand = GtkBox::new(Orientation::Horizontal, 10);
-    brand.add_css_class("jg-brand");
-    brand.append(&sigil);
-    brand.append(&brand_text);
-    header.set_title_widget(Some(&brand));
+    search.set_size_request(320, -1);
 
     let user_label = Label::new(Some(if session.username.is_empty() {
         ""
@@ -118,10 +116,19 @@ pub fn build(
         &session.username
     }));
     user_label.add_css_class("jg-header-user");
-    header.pack_end(&settings.button);
-    header.pack_end(&user_label);
-    window.set_titlebar(Some(&header));
-    window.set_title(Some("Jellygala"));
+
+    let toolbar = gtk4::CenterBox::new();
+    toolbar.add_css_class("jg-toolbar");
+    let search_group = GtkBox::new(Orientation::Horizontal, 8);
+    search_group.set_valign(Align::Center);
+    search_group.append(&sigil);
+    search_group.append(&search);
+    toolbar.set_center_widget(Some(&search_group));
+    let account_group = GtkBox::new(Orientation::Horizontal, 10);
+    account_group.set_valign(Align::Center);
+    account_group.append(&user_label);
+    account_group.append(&settings.button);
+    toolbar.set_end_widget(Some(&account_group));
 
     // Keep the brand sigil and the settings menu in sync with the skin.
     {
@@ -254,6 +261,7 @@ pub fn build(
     navigator.open_root(Route::Home, Section::Home);
 
     let root = GtkBox::new(Orientation::Vertical, 0);
+    root.append(&toolbar);
     root.append(&overlay);
     root.set_vexpand(true);
     root.append(&playback.root);

@@ -157,6 +157,13 @@ button.jg-window-control-close:active {
   color: var(--jg-muted);
 }
 
+/* Strip under the decoration: sigil, search, account, settings. */
+.jg-toolbar {
+  padding: 6px 14px;
+  background-color: var(--jg-bg);
+  border-bottom: 1px solid var(--jg-line);
+}
+
 .jg-brand {
   padding: 2px 4px;
 }
