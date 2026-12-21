@@ -482,6 +482,210 @@ button.jg-link {
   background-color: var(--jg-text);
 }
 
+/* ---------- Arcane Sigil Sliders ---------- */
+/*
+ * Stylized orange-gold sigil sliders with a wispy flame animation.
+ * The slider thumb contains an animated sigil icon with a trailing flame.
+ */
+
+.jg-seek-scale-sigil scale trough,
+.jg-volume-scale-sigil scale trough {
+  min-height: 4px;
+  border-radius: 2px;
+  background-color: var(--jg-sunken);
+  border: none;
+}
+
+.jg-seek-scale-sigil scale highlight,
+.jg-volume-scale-sigil scale highlight {
+  min-height: 4px;
+  border-radius: 2px;
+  background-color: var(--jg-accent);
+}
+
+.jg-seek-scale-sigil scale slider,
+.jg-volume-scale-sigil scale slider {
+  min-width: 10px;
+  min-height: 10px;
+  margin: -4px;
+  border-radius: 999px;
+  background-image: none;
+  background-color: var(--jg-accent);
+  border: none;
+  box-shadow: 0 0 12px var(--jg-accent-wash),
+              0 2px 8px rgba(0, 0, 0, 0.45),
+              0 0 0 1px rgba(255, 204, 212, 0.15);
+  color: var(--jg-accent-ink);
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* Sigil icon for the slider thumb */
+.jg-seek-scale-sigil scale slider .sigil-icon,
+.jg-volume-scale-sigil scale slider .sigil-icon {
+  -gtk-icon-size: 14px;
+  color: var(--jg-accent-ink);
+  filter: brightness(1.05);
+}
+
+/* Animated wispy flame trail behind the sigil */
+.jg-seek-scale-sigil scale slider .sigil-flame,
+.jg-volume-scale-sigil scale slider .sigil-flame {
+  -gtk-icon-size: 12px;
+  color: var(--jg-accent-ink);
+  opacity: 0.9;
+}
+
+/* Flame animation: wispy, organic, trailing */
+.jg-seek-scale-sigil scale slider .sigil-flame,
+.jg-volume-scale-sigil scale slider .sigil-flame {
+  animation: arcane-flame-wisp 2.2s ease-in-out infinite;
+  transform-origin: center center;
+}
+
+@keyframes arcane-flame-wisp {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.92) translateX(0px) rotate(0deg);
+  }
+  12% {
+    opacity: 0.88;
+    transform: scale(1.00) translateX(0px) rotate(0deg);
+  }
+  24% {
+    opacity: 0.72;
+    transform: scale(0.95) translateX(-1px) rotate(-1.5deg);
+  }
+  32% {
+    opacity: 0.91;
+    transform: scale(1.02) translateX(-2px) rotate(0.5deg);
+  }
+  40% {
+    opacity: 0.68;
+    transform: scale(0.88) translateX(-3px) rotate(-2deg);
+  }
+  48% {
+    opacity: 0.84;
+    transform: scale(0.94) translateX(-3px) rotate(0.2deg);
+  }
+  56% {
+    opacity: 0.77;
+    transform: scale(0.96) translateX(-2px) rotate(1.8deg);
+  }
+  64% {
+    opacity: 0.93;
+    transform: scale(1.01) translateX(-1px) rotate(-0.3deg);
+  }
+  72% {
+    opacity: 0.71;
+    transform: scale(0.90) translateX(0px) rotate(-1.2deg);
+  }
+  80% {
+    opacity: 0.86;
+    transform: scale(0.97) translateX(0px) rotate(0.8deg);
+  }
+  88% {
+    opacity: 0.64;
+    transform: scale(0.92) translateX(0px) rotate(-0.5deg);
+  }
+  96% {
+    opacity: 0.79;
+    transform: scale(0.96) translateX(1px) rotate(0deg);
+  }
+  100% {
+    opacity: 0.62;
+    transform: scale(0.93) translateX(1px) rotate(0.3deg);
+  }
+}
+
+/* Volume slider: slightly larger, more prominent flame */
+.jg-volume-scale-sigil scale slider .sigil-icon,
+.jg-volume-scale-sigil scale slider .sigil-icon {
+  -gtk-icon-size: 16px;
+}
+
+.jg-volume-scale-sigil scale slider .sigil-flame {
+  -gtk-icon-size: 14px;
+  animation: arcane-flame-wisp 2.4s ease-in-out infinite;
+  filter: brightness(1.08);
+}
+
+@keyframes arcane-flame-wisp {
+  0% {
+    opacity: 0.58;
+    transform: scale(0.89) translateX(0px) rotate(0deg);
+  }
+  14% {
+    opacity: 0.82;
+    transform: scale(0.98) translateX(0px) rotate(0deg);
+  }
+  28% {
+    opacity: 0.67;
+    transform: scale(0.93) translateX(0.5px) rotate(-2deg);
+  }
+  36% {
+    opacity: 0.90;
+    transform: scale(1.01) translateX(-0.8px) rotate(0.6deg);
+  }
+  44% {
+    opacity: 0.63;
+    transform: scale(0.87) translateX(-1.5px) rotate(-2.5deg);
+  }
+  52% {
+    opacity: 0.80;
+    transform: scale(0.92) translateX(-1.8px) rotate(0.3deg);
+  }
+  60% {
+    opacity: 0.73;
+    transform: scale(0.95) translateX(-1.2px) rotate(1.5deg);
+  }
+  68% {
+    opacity: 0.88;
+    transform: scale(0.99) translateX(-0.5px) rotate(-0.4deg);
+  }
+  76% {
+    opacity: 0.66;
+    transform: scale(0.91) translateX(0px) rotate(-1.0deg);
+  }
+  84% {
+    opacity: 0.81;
+    transform: scale(0.94) translateX(0px) rotate(0.9deg);
+  }
+  92% {
+    opacity: 0.60;
+    transform: scale(0.89) translateX(0px) rotate(-0.2deg);
+  }
+  100% {
+    opacity: 0.57;
+    transform: scale(0.90) translateX(0.5px) rotate(0.1deg);
+  }
+}
+
+/* Light theme overrides for sigil sliders */
+.jg-theme-light .jg-seek-scale-sigil scale slider,
+.jg-theme-light .jg-volume-scale-sigil scale slider {
+  box-shadow: 0 0 14px rgba(255, 204, 212, 0.45),
+              0 2px 10px rgba(0, 0, 0, 0.55),
+              0 0 0 1px rgba(255, 204, 212, 0.22);
+  color: var(--jg-text);
+}
+
+.jg-theme-light .jg-volume-scale-sigil scale slider {
+  box-shadow: 0 0 16px rgba(255, 204, 212, 0.55),
+              0 2px 12px rgba(0, 0, 0, 0.65),
+              0 0 0 1px rgba(255, 204, 212, 0.30);
+}
+
+.jg-theme-light .jg-seek-scale-sigil scale slider .sigil-icon,
+.jg-theme-light .jg-volume-scale-sigil scale slider .sigil-icon {
+  color: var(--jg-text);
+}
+
+.jg-theme-light .jg-volume-scale-sigil scale slider .sigil-flame {
+  color: var(--jg-text);
+  filter: brightness(1.12);
+}
+
 /* ---------- Transport ---------- */
 
 .jg-transport {

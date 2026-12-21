@@ -331,18 +331,56 @@ button.jg-play:hover {
 .jg-seek scale highlight,
 .jg-volume scale highlight {
   min-height: 4px;
-  border-radius: 1px;
+  border-radius: 2px;
   background-image: linear-gradient(to right, #a5843f, #e7c08a);
 }
 
-.jg-seek scale slider {
-  min-width: 9px;
-  min-height: 15px;
-  margin: -6px;
-  border-radius: 1px;
-  background-image: linear-gradient(to bottom, #e7c08a, #b8934c);
-  border: 1px solid #6f5322;
-  box-shadow: 0 0 8px rgba(201, 164, 92, 0.45);
+.jg-seek scale trough {
+  min-height: 4px;
+  border-radius: 2px;
+  background-color: var(--jg-sunken);
+  border: none;
+}
+
+.jg-volume scale trough {
+  min-height: 4px;
+  border-radius: 2px;
+  background-color: var(--jg-sunken);
+  border: none;
+}
+
+.jg-seek-scale-sigil scale trough,
+.jg-volume-scale-sigil scale trough {
+  min-height: 4px;
+  border-radius: 2px;
+  background-color: var(--jg-sunken);
+  border: none;
+}
+
+.jg-seek scale highlight,
+.jg-volume scale highlight,
+.jg-seek-scale-sigil scale highlight,
+.jg-volume-scale-sigil scale highlight {
+  min-height: 4px;
+  border-radius: 2px;
+  background-image: linear-gradient(to right, #a5843f, #e7c08a);
+}
+
+.jg-seek-scale-sigil scale slider,
+.jg-volume-scale-sigil scale slider {
+  min-width: 10px;
+  min-height: 10px;
+  margin: -4px;
+  border-radius: 999px;
+  background-image: none;
+  background-color: var(--jg-accent);
+  border: none;
+  box-shadow: 0 0 12px rgba(201, 164, 92, 0.45),
+              0 2px 8px rgba(0, 0, 0, 0.45),
+              0 0 0 1px rgba(255, 204, 212, 0.15);
+  color: var(--jg-accent-ink);
+  font-size: 14px;
+  line-height: 1;
 }
 
 .jg-volume scale slider {
@@ -593,4 +631,28 @@ popover.jg-menu checkbutton.jg-menu-check {
 
 .jg-theme-light .jg-scrim {
   background-color: rgba(48, 36, 12, 0.35);
+}
+
+.jg-theme-light .jg-seek-scale-sigil scale slider,
+.jg-theme-light .jg-volume-scale-sigil scale slider {
+  box-shadow: 0 0 14px rgba(201, 164, 92, 0.55),
+              0 2px 10px rgba(0, 0, 0, 0.55),
+              0 0 0 1px rgba(255, 204, 212, 0.25);
+  color: var(--jg-accent-ink);
+}
+
+.jg-theme-light .jg-volume-scale-sigil scale slider {
+  box-shadow: 0 0 16px rgba(201, 164, 92, 0.65),
+              0 2px 12px rgba(0, 0, 0, 0.65),
+              0 0 0 1px rgba(255, 204, 212, 0.35);
+}
+
+.jg-theme-light .jg-seek-scale-sigil scale slider .sigil-icon,
+.jg-theme-light .jg-volume-scale-sigil scale slider .sigil-icon {
+  color: var(--jg-text);
+}
+
+.jg-theme-light .jg-volume-scale-sigil scale slider .sigil-flame {
+  color: var(--jg-text);
+  filter: brightness(1.15);
 }

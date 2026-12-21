@@ -94,7 +94,7 @@ impl PlaybackBar {
         volume.set_draw_value(false);
         volume.set_width_request(96);
         volume.set_valign(Align::Center);
-        volume.add_css_class("jg-volume");
+        volume.add_css_class("jg-volume jg-volume-scale-sigil");
 
         let queue_button = Button::builder()
             .icon_name("view-list-symbolic")
@@ -133,7 +133,7 @@ impl PlaybackBar {
         seek.set_draw_value(false);
         seek.set_hexpand(true);
         seek.set_sensitive(false);
-        seek.add_css_class("jg-seek");
+        seek.add_css_class("jg-seek jg-seek-scale-sigil");
 
         let row2 = GtkBox::new(Orientation::Horizontal, 10);
         row2.append(&time);
