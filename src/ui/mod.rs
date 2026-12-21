@@ -31,6 +31,14 @@ fn runtime() -> &'static Runtime {
     })
 }
 
+/// Runs `fut` on the Tokio runtime without waiting for a result.
+pub fn spawn_background<F>(fut: F)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    runtime().spawn(fut);
+}
+
 /// Runs `fut` on the Tokio runtime and passes its output to `on_done` on the GTK main thread.
 pub fn spawn_task<T, F, C>(fut: F, on_done: C)
 where

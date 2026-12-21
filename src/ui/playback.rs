@@ -384,16 +384,33 @@ fn icon_button(icon: &str, tooltip: &str) -> Button {
     button
 }
 
-fn persist_volume(slot: &Cell<Option<glib::SourceId>>, value: f64) {
-    if let Some(source) = slot.take() {
-        source.remove();
-    }
-    let source = glib::timeout_add_local_once(Duration::from_millis(500), move || {
+fn persist_volume(slot: &Rc<Cell<Option<glib::SourceId>>>, value: f64) {
+    schedule_volume_save(slot, Duration::from_millis(500), move || {
         let mut settings = config::load_settings();
         settings.volume = value;
         if let Err(err) = config::save_settings(&settings) {
             eprintln!("warning: could not save the volume: {err:#}");
         }
+    });
+}
+
+/// Debounces `save` using a one-shot GLib timeout stored in `slot`.
+///
+/// The slot must be cleared when the timeout fires: the source no longer
+/// exists in the main context afterwards, so calling `SourceId::remove()` on a
+/// fired source panics.
+pub(crate) fn schedule_volume_save(
+    slot: &Rc<Cell<Option<glib::SourceId>>>,
+    delay: Duration,
+    save: impl FnOnce() + 'static,
+) {
+    if let Some(source) = slot.take() {
+        source.remove();
+    }
+    let slot_inner = slot.clone();
+    let source = glib::timeout_add_local_once(delay, move || {
+        slot_inner.set(None);
+        save();
     });
     slot.set(Some(source));
 }

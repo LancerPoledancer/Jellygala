@@ -801,6 +801,9 @@ impl SkinManager {
         let weak = Rc::downgrade(self);
         let source = glib::timeout_add_local_once(Duration::from_millis(250), move || {
             if let Some(manager) = weak.upgrade() {
+                // The one-shot source has already fired and cannot be removed
+                // again; clear it before `reload` takes the slot.
+                manager.pending_reload.borrow_mut().take();
                 manager.reload();
             }
         });

@@ -173,6 +173,31 @@ impl Client {
             .with_context(|| format!("decoding response from {path}"))
     }
 
+    /// POSTs JSON without decoding a response body (Jellyfin playback reports
+    /// return `204 No Content`).
+    pub async fn post_no_content<B: Serialize>(&self, path: &str, body: &B) -> Result<()> {
+        let url = format!("{}{}", self.base_url, path);
+        let response = self
+            .http
+            .post(&url)
+            .json(body)
+            .send()
+            .await
+            .with_context(|| format!("request to {path} failed"))?;
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(Unauthorized.into());
+        }
+        if !status.is_success() {
+            return Err(anyhow!(
+                "{path} returned HTTP {}: {}",
+                status.as_u16(),
+                error_body(response).await
+            ));
+        }
+        Ok(())
+    }
+
     /// Fetches raw bytes from a path (which may already contain a query string).
     pub async fn get_bytes(&self, path_and_query: &str) -> Result<Vec<u8>> {
         let url = format!("{}{}", self.base_url, path_and_query);

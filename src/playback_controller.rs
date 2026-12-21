@@ -6,13 +6,18 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 
-use crate::jellyfin::api::Track;
+use crate::jellyfin::api::{self, Track};
 use crate::jellyfin::client::Client;
 use crate::player::{Player, PlayerEvent};
 use crate::queue::{Queue, QueueItem, RepeatMode, TrackInfo};
+
+const PLAY_METHOD: &str = "DirectStream";
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 
 /// The album a batch of tracks came from. Used to fill in metadata the track
 /// endpoint does not return (artist, album id, display name).
@@ -38,6 +43,7 @@ impl AlbumContext {
             album,
             album_id: Some(self.album_id.clone()),
             duration_secs: track.duration_secs(),
+            duration_ticks: track.run_time_ticks,
             number: track.index_number,
         }
     }
@@ -62,22 +68,103 @@ impl PlaybackSnapshot {
 type ChangeHandler = Rc<dyn Fn(&PlaybackSnapshot)>;
 type ErrorHandler = Rc<dyn Fn(&str)>;
 
+enum PlaybackReport {
+    Started(api::PlaybackStartReport),
+    Progress(api::PlaybackProgressReport),
+    Stopped(api::PlaybackStopReport),
+}
+
+/// Serialises session reports in order on the shared HTTP runtime. Sending
+/// through one channel prevents a stop for the previous track from overtaking
+/// the start for the next one.
+struct PlaybackReporter {
+    tx: tokio::sync::mpsc::UnboundedSender<PlaybackReport>,
+}
+
+impl PlaybackReporter {
+    fn new(client: Client) -> Self {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<PlaybackReport>();
+        crate::ui::spawn_background(async move {
+            while let Some(report) = rx.recv().await {
+                let result = match &report {
+                    PlaybackReport::Started(report) => {
+                        api::report_playback_started(&client, report).await
+                    }
+                    PlaybackReport::Progress(report) => {
+                        api::report_playback_progress(&client, report).await
+                    }
+                    PlaybackReport::Stopped(report) => {
+                        api::report_playback_stopped(&client, report).await
+                    }
+                };
+                if let Err(err) = result {
+                    eprintln!("warning: playback report failed: {err:#}");
+                }
+            }
+        });
+        Self { tx }
+    }
+
+    fn send(&self, report: PlaybackReport) {
+        let _ = self.tx.send(report);
+    }
+}
+
+struct ActivePlayback {
+    item_id: String,
+    session_id: String,
+    duration_ticks: Option<u64>,
+    paused: bool,
+    last_position_ticks: u64,
+}
+
+fn volume_level(volume: f64) -> i32 {
+    (volume.clamp(0.0, 1.0) * 100.0).round() as i32
+}
+
+fn new_play_session_id() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("jellygala-{nanos:x}-{count:x}")
+}
+
 pub struct PlaybackController {
     player: Rc<Player>,
     client: Client,
     queue: RefCell<Queue>,
     loaded: Cell<bool>,
+    reporter: PlaybackReporter,
+    active_report: RefCell<Option<ActivePlayback>>,
+    last_report: Cell<Instant>,
+    progress_timer: Cell<Option<glib::SourceId>>,
     on_change: RefCell<Option<ChangeHandler>>,
     on_error: RefCell<Option<ErrorHandler>>,
 }
 
+impl Drop for PlaybackController {
+    fn drop(&mut self) {
+        if let Some(source) = self.progress_timer.take() {
+            source.remove();
+        }
+    }
+}
+
 impl PlaybackController {
     pub fn new(player: Rc<Player>, client: Client) -> Self {
+        let reporter = PlaybackReporter::new(client.clone());
         Self {
             player,
             client,
             queue: RefCell::new(Queue::new()),
             loaded: Cell::new(false),
+            reporter,
+            active_report: RefCell::new(None),
+            last_report: Cell::new(Instant::now()),
+            progress_timer: Cell::new(None),
             on_change: RefCell::new(None),
             on_error: RefCell::new(None),
         }
@@ -92,6 +179,21 @@ impl PlaybackController {
                 controller.handle_player_event(event);
             }
         });
+
+        // Periodically report listening progress so the server can keep the
+        // session alive and save the resume position for long tracks.
+        if let Some(previous) = self.progress_timer.take() {
+            previous.remove();
+        }
+        let weak = Rc::downgrade(self);
+        let source = glib::timeout_add_local(Duration::from_secs(1), move || {
+            let Some(controller) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            controller.report_progress_if_due();
+            glib::ControlFlow::Continue
+        });
+        self.progress_timer.set(Some(source));
     }
 
     pub fn set_on_change<F>(&self, handler: F)
@@ -112,6 +214,7 @@ impl PlaybackController {
         match event {
             PlayerEvent::Eos => self.handle_eos(),
             PlayerEvent::Error(message) => {
+                self.report_stopped(None, true);
                 self.loaded.set(false);
                 self.player.stop();
                 self.emit_error(&format!("Playback error: {message}"));
@@ -121,6 +224,16 @@ impl PlaybackController {
     }
 
     fn handle_eos(&self) {
+        // The player has already been moved to Ready for EOS, so report the
+        // full runtime. For a completed track this is what lets Jellyfin mark
+        // it as played (scrobble it).
+        let duration_ticks = self
+            .active_report
+            .borrow()
+            .as_ref()
+            .and_then(|active| active.duration_ticks);
+        self.report_stopped(duration_ticks, false);
+
         let outcome = self.queue.borrow_mut().auto_advance();
         match outcome {
             crate::queue::AutoAdvance::Play(item) | crate::queue::AutoAdvance::Replay(item) => {
@@ -139,9 +252,12 @@ impl PlaybackController {
     }
 
     fn start_item(&self, item: &QueueItem) -> Result<()> {
+        // Finish the previous report before the player resets its position.
+        self.report_stopped(None, false);
         let uri = self.client.stream_url(&item.track.track_id);
         self.player.play(&uri, self.client.authorization_header())?;
         self.loaded.set(true);
+        self.report_started(&item.track);
         self.emit_change();
         Ok(())
     }
@@ -173,8 +289,10 @@ impl PlaybackController {
     pub fn toggle(&self) {
         if self.player.is_playing() {
             self.player.pause();
+            self.set_report_paused(true);
         } else if self.loaded.get() && self.player.has_track() {
             self.player.resume();
+            self.set_report_paused(false);
         } else {
             self.play_current();
         }
@@ -193,6 +311,7 @@ impl PlaybackController {
     pub fn previous(&self) {
         if self.player.has_track() && self.player.position_secs().unwrap_or(0) > 3 {
             self.player.seek(0);
+            self.report_progress_with_position(Some(0));
             self.emit_change();
             return;
         }
@@ -241,6 +360,7 @@ impl PlaybackController {
                     self.emit_error(&format!("Could not start playback: {err:#}"));
                 }
             } else {
+                self.report_stopped(None, false);
                 self.loaded.set(false);
                 self.player.stop();
                 self.emit_change();
@@ -276,6 +396,7 @@ impl PlaybackController {
 
     pub fn seek(&self, seconds: u64) {
         self.player.seek(seconds);
+        self.report_progress_with_position(Some(seconds.saturating_mul(10_000_000)));
     }
 
     pub fn is_playing(&self) -> bool {
@@ -296,10 +417,115 @@ impl PlaybackController {
 
     /// Stops playback and empties the queue (used when logging out).
     pub fn stop(&self) {
+        self.report_stopped(None, false);
         self.player.stop();
         self.loaded.set(false);
         self.queue.borrow_mut().clear();
         self.emit_change();
+    }
+
+    fn report_started(&self, track: &TrackInfo) {
+        let session_id = new_play_session_id();
+        let volume = self.player.volume();
+        *self.active_report.borrow_mut() = Some(ActivePlayback {
+            item_id: track.track_id.clone(),
+            session_id: session_id.clone(),
+            duration_ticks: track.duration_ticks,
+            paused: false,
+            last_position_ticks: 0,
+        });
+        self.last_report.set(Instant::now());
+        self.reporter
+            .send(PlaybackReport::Started(api::PlaybackStartReport {
+                can_seek: true,
+                item_id: track.track_id.clone(),
+                is_paused: false,
+                is_muted: volume <= 0.001,
+                position_ticks: 0,
+                play_method: PLAY_METHOD,
+                play_session_id: session_id,
+                volume_level: volume_level(volume),
+            }));
+    }
+
+    fn report_progress_if_due(&self) {
+        if self.active_report.borrow().is_none() || !self.player.is_playing() {
+            return;
+        }
+        if self.last_report.get().elapsed() >= PROGRESS_INTERVAL {
+            self.report_progress_with_position(None);
+        }
+    }
+
+    fn set_report_paused(&self, paused: bool) {
+        {
+            let mut guard = self.active_report.borrow_mut();
+            let Some(active) = guard.as_mut() else {
+                return;
+            };
+            active.paused = paused;
+        }
+        self.report_progress_with_position(None);
+    }
+
+    fn report_progress_with_position(&self, position_override: Option<u64>) {
+        let snapshot = {
+            let active = self.active_report.borrow();
+            let Some(active) = active.as_ref() else {
+                return;
+            };
+            let position = position_override
+                .or_else(|| self.player.position_ticks())
+                .unwrap_or(active.last_position_ticks);
+            let position = active
+                .duration_ticks
+                .map(|duration| position.min(duration))
+                .unwrap_or(position);
+            (
+                active.item_id.clone(),
+                active.session_id.clone(),
+                active.paused,
+                position,
+            )
+        };
+        let (item_id, session_id, paused, position) = snapshot;
+        if let Some(active) = self.active_report.borrow_mut().as_mut() {
+            active.last_position_ticks = position;
+        }
+        let volume = self.player.volume();
+        self.last_report.set(Instant::now());
+        self.reporter
+            .send(PlaybackReport::Progress(api::PlaybackProgressReport {
+                can_seek: true,
+                item_id,
+                is_paused: paused,
+                is_muted: volume <= 0.001,
+                position_ticks: position,
+                play_method: PLAY_METHOD,
+                play_session_id: session_id,
+                volume_level: volume_level(volume),
+            }));
+    }
+
+    fn report_stopped(&self, position_override: Option<u64>, failed: bool) {
+        let Some(active) = self.active_report.borrow_mut().take() else {
+            return;
+        };
+        let position = position_override
+            .or_else(|| self.player.position_ticks())
+            .unwrap_or(active.last_position_ticks);
+        let position = active
+            .duration_ticks
+            .map(|duration| position.min(duration))
+            .unwrap_or(position);
+        self.reporter
+            .send(PlaybackReport::Stopped(api::PlaybackStopReport {
+                item_id: active.item_id,
+                position_ticks: position,
+                failed,
+                play_method: PLAY_METHOD,
+                play_session_id: active.session_id,
+            }));
     }
 
     pub fn snapshot(&self) -> PlaybackSnapshot {

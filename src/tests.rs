@@ -100,6 +100,7 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+#[derive(Clone)]
 struct MockServer {
     port: u16,
     requests: Arc<Mutex<Vec<Request>>>,
@@ -126,6 +127,7 @@ impl MockServer {
 
                 let reason = match status {
                     200 => "OK",
+                    204 => "No Content",
                     401 => "Unauthorized",
                     403 => "Forbidden",
                     404 => "Not Found",
@@ -305,6 +307,14 @@ fn mock_handler(request: &Request) -> (u16, &'static str, Vec<u8>) {
                 return (401, "image/png", Vec::new());
             }
             (200, "image/png", PNG_1X1.to_vec())
+        }
+        ("POST", "/Sessions/Playing")
+        | ("POST", "/Sessions/Playing/Progress")
+        | ("POST", "/Sessions/Playing/Stopped") => {
+            if !has_token_auth(request, TEST_TOKEN) {
+                return (401, JSON, Vec::new());
+            }
+            (204, JSON, Vec::new())
         }
         _ if {
             let lower = path.to_ascii_lowercase();
@@ -679,4 +689,205 @@ fn controller_advances_to_the_next_track_on_eos() {
         advanced.get(),
         "reaching end-of-stream should advance the queue to track 2"
     );
+}
+
+#[test]
+fn controller_reports_playback_and_scrobbles_completed_tracks() {
+    let _audio = audio_test_guard();
+    let _ = gstreamer::init();
+    let server = MockServer::start(mock_handler);
+    let session = Session {
+        server_url: server.base_url(),
+        access_token: TEST_TOKEN.to_string(),
+        user_id: "user-1".to_string(),
+        server_id: "srv-1".to_string(),
+        username: "alice".to_string(),
+    };
+    let tracks = vec![
+        api::Track {
+            id: "track-1".to_string(),
+            name: "First Song".to_string(),
+            index_number: Some(1),
+            run_time_ticks: Some(1_500_000_000),
+            album: Some("Test Album".to_string()),
+        },
+        api::Track {
+            id: "track-2".to_string(),
+            name: "Second Song".to_string(),
+            index_number: Some(2),
+            run_time_ticks: Some(1_500_000_000),
+            album: Some("Test Album".to_string()),
+        },
+    ];
+    let album = AlbumContext {
+        album_id: "album-1".to_string(),
+        album_name: "Test Album".to_string(),
+        artist_name: "The Testers".to_string(),
+    };
+
+    let client = Client::from_session(&session).unwrap();
+    let player = Rc::new(Player::new().expect("create player"));
+    let controller = Rc::new(PlaybackController::new(player, client));
+    controller.install();
+    controller.play_album(&album, &tracks, 0);
+    // Emit pause/unpause progress events without waiting for the first track
+    // to finish.
+    controller.toggle();
+    controller.toggle();
+
+    let main_loop = glib::MainLoop::new(None, false);
+    let loop_for_timeout = main_loop.clone();
+    let controller_for_timeout = controller.clone();
+    let server_for_timeout = server.clone();
+    let advanced = Rc::new(Cell::new(false));
+    let advanced_for_timeout = advanced.clone();
+    let started = Instant::now();
+    glib::timeout_add_local(Duration::from_millis(100), move || {
+        let requests = server_for_timeout.requests();
+        let stopped_first = requests.iter().any(|request| {
+            request.path() == "/Sessions/Playing/Stopped"
+                && String::from_utf8_lossy(&request.body).contains("\"ItemId\":\"track-1\"")
+        });
+        let started_second = requests.iter().any(|request| {
+            request.path() == "/Sessions/Playing"
+                && String::from_utf8_lossy(&request.body).contains("\"ItemId\":\"track-2\"")
+        });
+        if stopped_first && started_second && controller_for_timeout.snapshot().current == Some(1) {
+            advanced_for_timeout.set(true);
+            loop_for_timeout.quit();
+            return glib::ControlFlow::Break;
+        }
+        if started.elapsed() > Duration::from_secs(10) {
+            loop_for_timeout.quit();
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+
+    main_loop.run();
+    assert!(
+        advanced.get(),
+        "EOS should report track 1 stopped and start track 2"
+    );
+
+    controller.stop();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        let stopped_second = server.requests().iter().any(|request| {
+            request.path() == "/Sessions/Playing/Stopped"
+                && String::from_utf8_lossy(&request.body).contains("\"ItemId\":\"track-2\"")
+        });
+        if stopped_second {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    let requests = server.requests();
+    let started_first = requests
+        .iter()
+        .find(|request| {
+            request.path() == "/Sessions/Playing"
+                && String::from_utf8_lossy(&request.body).contains("\"ItemId\":\"track-1\"")
+        })
+        .expect("start report for track 1");
+    assert_eq!(started_first.method, "POST");
+    assert!(has_token_auth(started_first, TEST_TOKEN));
+    let started_body = String::from_utf8_lossy(&started_first.body).into_owned();
+    assert!(
+        started_body.contains("\"PlayMethod\":\"DirectStream\"")
+            && started_body.contains("\"PositionTicks\":0")
+            && started_body.contains("\"CanSeek\":true"),
+        "unexpected start report: {started_body}"
+    );
+    let session_id_1 = started_body
+        .split("\"PlaySessionId\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("start report should carry a PlaySessionId")
+        .to_string();
+
+    let paused = requests.iter().any(|request| {
+        request.path() == "/Sessions/Playing/Progress"
+            && String::from_utf8_lossy(&request.body).contains("\"IsPaused\":true")
+    });
+    let resumed = requests.iter().any(|request| {
+        request.path() == "/Sessions/Playing/Progress"
+            && String::from_utf8_lossy(&request.body).contains("\"IsPaused\":false")
+    });
+    assert!(paused, "pausing should send a paused progress report");
+    assert!(resumed, "resuming should send an unpaused progress report");
+
+    let stopped_first = requests
+        .iter()
+        .find(|request| {
+            request.path() == "/Sessions/Playing/Stopped"
+                && String::from_utf8_lossy(&request.body).contains("\"ItemId\":\"track-1\"")
+        })
+        .expect("stop report for track 1");
+    assert!(has_token_auth(stopped_first, TEST_TOKEN));
+    let stopped_body = String::from_utf8_lossy(&stopped_first.body).into_owned();
+    assert!(
+        stopped_body.contains("\"PositionTicks\":1500000000")
+            && stopped_body.contains("\"Failed\":false")
+            && stopped_body.contains(&format!("\"PlaySessionId\":\"{session_id_1}\"")),
+        "completed track should report its full duration for scrobbling: {stopped_body}"
+    );
+
+    let started_second = requests
+        .iter()
+        .find(|request| {
+            request.path() == "/Sessions/Playing"
+                && String::from_utf8_lossy(&request.body).contains("\"ItemId\":\"track-2\"")
+        })
+        .expect("start report for track 2");
+    let started_second_body = String::from_utf8_lossy(&started_second.body);
+    let session_id_2 = started_second_body
+        .split("\"PlaySessionId\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("track 2 should have its own PlaySessionId");
+    assert_ne!(session_id_1, session_id_2);
+
+    let stopped_second = requests
+        .iter()
+        .find(|request| {
+            request.path() == "/Sessions/Playing/Stopped"
+                && String::from_utf8_lossy(&request.body).contains("\"ItemId\":\"track-2\"")
+        })
+        .expect("stopping playback should send a stop report for track 2");
+    assert!(has_token_auth(stopped_second, TEST_TOKEN));
+}
+
+#[test]
+fn volume_save_throttle_survives_a_fired_timeout() {
+    let _audio = audio_test_guard();
+    let slot: Rc<Cell<Option<glib::SourceId>>> = Rc::new(Cell::new(None));
+    let hits = Rc::new(Cell::new(0usize));
+    let loop_ = glib::MainLoop::new(None, false);
+
+    // First save fires and completes.
+    crate::ui::playback::schedule_volume_save(&slot, Duration::from_millis(20), {
+        let hits = hits.clone();
+        move || hits.set(hits.get() + 1)
+    });
+    let quit = loop_.clone();
+    glib::timeout_add_local_once(Duration::from_millis(80), move || quit.quit());
+    loop_.run();
+    assert_eq!(hits.get(), 1);
+
+    // A later save replaces the stale (fired) SourceId without panicking.
+    // Two rapid calls in the same window debounce down to the last one.
+    crate::ui::playback::schedule_volume_save(&slot, Duration::from_millis(30), {
+        let hits = hits.clone();
+        move || hits.set(hits.get() + 100)
+    });
+    crate::ui::playback::schedule_volume_save(&slot, Duration::from_millis(30), {
+        let hits = hits.clone();
+        move || hits.set(hits.get() + 1)
+    });
+    let quit = loop_.clone();
+    glib::timeout_add_local_once(Duration::from_millis(100), move || quit.quit());
+    loop_.run();
+    assert_eq!(hits.get(), 2);
 }

@@ -196,6 +196,13 @@ impl Player {
             .map(|time| time.seconds())
     }
 
+    /// Playback position in Jellyfin ticks (100 ns units).
+    pub fn position_ticks(&self) -> Option<u64> {
+        self.playbin
+            .query_position::<gst::ClockTime>()
+            .map(|time| time.nseconds() / 100)
+    }
+
     pub fn duration_secs(&self) -> Option<u64> {
         self.playbin
             .query_duration::<gst::ClockTime>()

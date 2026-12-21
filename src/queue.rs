@@ -16,6 +16,8 @@ pub struct TrackInfo {
     pub album: String,
     pub album_id: Option<String>,
     pub duration_secs: Option<u64>,
+    /// Runtime in Jellyfin ticks (100 ns units), when known.
+    pub duration_ticks: Option<u64>,
     pub number: Option<i32>,
 }
 
@@ -430,6 +432,7 @@ mod tests {
             album: "Album".to_string(),
             album_id: Some("album-1".to_string()),
             duration_secs: Some(120),
+            duration_ticks: Some(1_200_000_000),
             number: None,
         }
     }
