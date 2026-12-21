@@ -10,8 +10,8 @@ use gtk4::{Box as GtkBox, Label, Orientation, PolicyType, ScrolledWindow};
 use crate::jellyfin::api::{self, Album, Track};
 use crate::jellyfin::client::Unauthorized;
 use crate::ui::components::{
-    self, album_card, album_ref_card, build_track_list, hscroll, link_button,
-    linked_section_header, TrackListOptions,
+    self, album_card, album_ref_card, build_track_list, hscroll, linked_section_header,
+    TrackListOptions,
 };
 use crate::ui::nav::{Route, Section, UiContext};
 use crate::ui::{spawn_task};
@@ -166,17 +166,6 @@ fn build_sections(
         let preview: Vec<Track> = fav_tracks.into_iter().take(10).collect();
         let list = build_track_list(ctx, preview, options);
         content.append(&list);
-
-        if total_liked > 10 {
-            let more = link_button(
-                ctx,
-                &format!("View all {total_liked} liked songs"),
-                Route::LikedSongs,
-                Section::LikedSongs,
-            );
-            more.set_halign(gtk4::Align::Start);
-            content.append(&more);
-        }
     }
 }
 

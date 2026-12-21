@@ -814,3 +814,53 @@ paned.jg-paned > separator {
   background-color: transparent;
   min-width: 10px;
 }
+
+/* ---------- Scrollbars ---------- */
+
+/* Every scrollbar shares the sigil colour used by the seek rail. */
+scrollbar {
+  background-color: transparent;
+  border: none;
+}
+
+scrollbar > range > trough {
+  background-color: rgba(128, 128, 128, 0.16);
+  border: none;
+  border-radius: 999px;
+}
+
+scrollbar > range > trough > slider {
+  min-width: 8px;
+  min-height: 8px;
+  border: none;
+  border-radius: 999px;
+  background-color: var(--jg-sigil);
+  box-shadow: none;
+}
+
+scrollbar > range > trough > slider:hover,
+scrollbar > range > trough > slider:active {
+  background-color: var(--jg-sigil);
+  box-shadow: none;
+}
+
+scrollbar.horizontal > range > trough {
+  margin: 2px 0;
+}
+
+scrollbar.vertical > range > trough {
+  margin: 0 2px;
+}
+
+/* Right-edge breathing room, mirroring the shell gap beside the sidebar.
+ * The outer scrollbar strip lives beyond this padding. */
+.jg-home-feed,
+.jg-page-content {
+  padding-right: 16px;
+}
+
+/* Overlay scrollbars keep their fade-in behaviour; the shelf reserves a strip
+ * underneath its captions so the bar never sits on the artist name. */
+.jg-shelf {
+  padding-bottom: 12px;
+}

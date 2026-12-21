@@ -150,15 +150,6 @@ fn finish_section_header(title: &impl IsA<gtk4::Widget>, count: Option<usize>) -
     (row, count_label)
 }
 
-pub fn link_button(ctx: &UiContext, label: &str, route: Route, section: Section) -> Button {
-    let button = Button::with_label(label);
-    button.add_css_class("jg-link");
-    button.set_valign(Align::Center);
-    let nav = ctx.nav.clone();
-    button.connect_clicked(move |_| nav.open_root(route.clone(), section.clone()));
-    button
-}
-
 pub fn hscroll(content: &impl IsA<gtk4::Widget>) -> ScrolledWindow {
     let scroll = ScrolledWindow::new();
     scroll.set_policy(PolicyType::Automatic, PolicyType::Never);

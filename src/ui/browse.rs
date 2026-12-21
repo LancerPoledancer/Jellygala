@@ -205,8 +205,6 @@ pub fn build(
     content_host.add_css_class("jg-content-host");
     content_host.set_hexpand(true);
     content_host.set_vexpand(true);
-    // Mirror the gap the shell leaves on the sidebar side.
-    content_host.set_margin_end(16);
 
     let navigator = Navigator::new(
         &content_host,
