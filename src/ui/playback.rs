@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gtk4::prelude::*;
-use gtk4::{Align, Box as GtkBox, Button, Label, Orientation, Picture, Scale};
+use gtk4::{Align, Box as GtkBox, Button, Image, Label, Orientation, Scale};
 
 use crate::config;
 use crate::jellyfin::client::Client;
@@ -27,7 +27,7 @@ pub struct PlaybackBar {
 struct PlaybackBarView {
     title: glib::WeakRef<Label>,
     artist: glib::WeakRef<Label>,
-    cover: glib::WeakRef<Picture>,
+    cover: glib::WeakRef<Image>,
     shuffle: glib::WeakRef<Button>,
     repeat: glib::WeakRef<Button>,
     queue_count: glib::WeakRef<Label>,
@@ -53,10 +53,10 @@ impl PlaybackBar {
 
         // ----- first row: track, transport, volume, queue -----
 
-        let cover = Picture::new();
-        cover.set_content_fit(gtk4::ContentFit::Cover);
-        cover.set_can_shrink(true);
-        cover.set_size_request(46, 46);
+        // GtkImage with a fixed pixel size: unlike GtkPicture it never reports
+        // the texture's natural size, so the transport keeps its default height.
+        let cover = Image::new();
+        cover.set_pixel_size(46);
         cover.set_valign(Align::Center);
         cover.set_visible(false);
         cover.add_css_class("jg-transport-cover");

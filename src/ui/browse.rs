@@ -205,6 +205,8 @@ pub fn build(
     content_host.add_css_class("jg-content-host");
     content_host.set_hexpand(true);
     content_host.set_vexpand(true);
+    // Mirror the gap the shell leaves on the sidebar side.
+    content_host.set_margin_end(16);
 
     let navigator = Navigator::new(
         &content_host,
@@ -247,6 +249,8 @@ pub fn build(
     shell_body.add_css_class("jg-shell-body");
     shell_body.set_hexpand(true);
     shell_body.set_vexpand(true);
+    // Breathing room between the navigation rail and the content pages.
+    shell_body.set_spacing(16);
     shell_body.append(&sidebar.root);
     shell_body.append(&content_host);
 
