@@ -389,6 +389,38 @@ pub async fn search(client: &Client, term: &str) -> Result<SearchResults> {
     })
 }
 
+/// Lyrics for one track, as returned by `GET /Audio/{id}/Lyrics`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Lyrics {
+    #[serde(default)]
+    pub lyrics: Vec<LyricLine>,
+}
+
+/// One line of lyrics. `Start` is only present when the lyrics are synced.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct LyricLine {
+    #[serde(default)]
+    pub text: String,
+    /// Start time in Jellyfin ticks (100 ns units).
+    pub start: Option<u64>,
+}
+
+impl LyricLine {
+    /// Start time in whole seconds, when the lyrics are synced.
+    pub fn start_secs(&self) -> Option<u64> {
+        self.start.map(|ticks| ticks / 10_000_000)
+    }
+}
+
+/// `GET /Audio/{itemId}/Lyrics`. Servers without lyrics support answer 404,
+/// which surfaces as an error just like a track that has no lyrics.
+pub async fn lyrics(client: &Client, item_id: &str) -> Result<Lyrics> {
+    let path = format!("/Audio/{item_id}/Lyrics");
+    client.get_json(&path, &[]).await
+}
+
 /// Adds or removes an item from the user's Jellyfin favorites.
 pub async fn set_favorite(client: &Client, item_id: &str, favorite: bool) -> Result<()> {
     let query = [("UserId", client.user_id()?.to_string())];

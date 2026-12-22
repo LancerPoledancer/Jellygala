@@ -67,7 +67,18 @@ pub fn build(
     canvas.set_vexpand(true);
     canvas.set_halign(Align::Fill);
     canvas.set_valign(Align::Fill);
-    root.append(&canvas);
+
+    // The lyrics panel floats over the right side of the record view.
+    let overlay = gtk4::Overlay::new();
+    overlay.set_hexpand(true);
+    overlay.set_vexpand(true);
+    overlay.set_child(Some(&canvas));
+    let lyrics = crate::ui::lyrics::build(controller, client, bus);
+    lyrics.set_margin_end(18);
+    lyrics.set_margin_top(14);
+    lyrics.set_margin_bottom(14);
+    overlay.add_overlay(&lyrics);
+    root.append(&overlay);
 
     let state = Rc::new(RefCell::new(TurntableState {
         angle: 0.0,

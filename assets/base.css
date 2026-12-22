@@ -929,3 +929,34 @@ scrollbar.vertical > range > trough {
   border: none;
   border-image: none;
 }
+
+/* Lyrics panel floating on the right of the turntable. */
+
+.jg-lyrics {
+  padding: 4px 2px 4px 18px;
+}
+
+.jg-lyrics-track {
+  font-family: var(--jg-font-body);
+  font-size: 11px;
+  color: var(--jg-muted);
+  margin-bottom: 6px;
+}
+
+.jg-lyrics-line {
+  font-family: var(--jg-font-body);
+  font-size: 13px;
+  color: var(--jg-soft);
+}
+
+.jg-lyrics-line.active {
+  color: var(--jg-accent-strong);
+  font-weight: 600;
+}
+
+.jg-lyrics-empty {
+  font-family: var(--jg-font-body);
+  font-size: 12px;
+  font-style: italic;
+  color: var(--jg-muted);
+}
