@@ -558,7 +558,13 @@ fn album_page(ctx: &UiContext, album_ref: &AlbumRef) -> ScrolledWindow {
                         .map(|year| year.to_string())
                         .unwrap_or_default();
 
-                    let heart = favorite_button(&ctx_done, &album.id, album.is_favorite(), |_| {});
+                    let heart = favorite_button(
+                        &ctx_done,
+                        &album.id,
+                        album.is_favorite(),
+                        "Liked Albums",
+                        |_| {},
+                    );
                     actions.append(&heart);
 
                     if tracks.is_empty() {

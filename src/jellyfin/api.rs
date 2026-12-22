@@ -10,6 +10,10 @@ use super::client::Client;
 pub struct UserData {
     #[serde(default)]
     pub is_favorite: bool,
+    /// The thumbs rating: `Some(true)` liked, `Some(false)` disliked,
+    /// `None` unrated.
+    #[serde(default)]
+    pub likes: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -407,6 +411,21 @@ impl LyricLine {
 pub async fn lyrics(client: &Client, item_id: &str) -> Result<Lyrics> {
     let path = format!("/Audio/{item_id}/Lyrics");
     client.get_json(&path, &[]).await
+}
+
+/// Sets the user's thumbs rating for an item: `Some(true)` like,
+/// `Some(false)` dislike, `None` clears it.
+pub async fn set_rating(client: &Client, item_id: &str, likes: Option<bool>) -> Result<()> {
+    let user_id = client.user_id()?;
+    let path = format!("/Users/{user_id}/Items/{item_id}/Rating");
+    match likes {
+        Some(likes) => {
+            client
+                .post_no_content_query(&path, &[("likes", likes.to_string())])
+                .await
+        }
+        None => client.delete_no_content(&path, &[]).await,
+    }
 }
 
 /// Adds or removes an item from the user's Jellyfin favorites.

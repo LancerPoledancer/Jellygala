@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, Entry, FlowBox, GestureClick, Label, ListBox, ListBoxRow,
-    Orientation, Picture, PolicyType, Popover, ScrolledWindow, SelectionMode,
+    Orientation, Picture, PolicyType, ScrolledWindow, SelectionMode,
 };
 
 use crate::jellyfin::api::{self, Album, Artist, Track};
@@ -15,6 +15,7 @@ use crate::jellyfin::client::Unauthorized;
 use crate::playback_controller::AlbumContext;
 use crate::ui::nav::{AlbumRef, Route, Section, UiContext};
 use crate::ui::spawn_task;
+use crate::ui::track_menu::TrackMenu;
 
 pub fn format_time(seconds: u64) -> String {
     let minutes = seconds / 60;
@@ -195,7 +196,7 @@ pub fn art_picture(
     picture
 }
 
-fn update_heart(button: &Button, active: bool) {
+fn update_heart(button: &Button, active: bool, collection: &str) {
     if let Some(label) = button
         .child()
         .and_then(|child| child.downcast::<Label>().ok())
@@ -204,17 +205,24 @@ fn update_heart(button: &Button, active: bool) {
     }
     if active {
         button.add_css_class("active");
-        button.set_tooltip_text(Some("Remove from Liked Songs"));
+        button.set_tooltip_text(Some(&format!("Remove from {collection}")));
     } else {
         button.remove_css_class("active");
-        button.set_tooltip_text(Some("Add to Liked Songs"));
+        button.set_tooltip_text(Some(&format!("Add to {collection}")));
     }
 }
 
-/// Creates a heart toggle backed by Jellyfin favorites. The button disables
-/// itself while the request is in flight and only mutates the local state
-/// after the server confirms the change.
-pub fn favorite_button<F>(ctx: &UiContext, item_id: &str, initial: bool, on_toggled: F) -> Button
+/// Creates a heart toggle backed by Jellyfin favorites. `collection` names the
+/// liked list the item belongs to (e.g. "Liked Songs", "Liked Albums") for the
+/// tooltip. The button disables itself while the request is in flight and only
+/// mutates the local state after the server confirms the change.
+pub fn favorite_button<F>(
+    ctx: &UiContext,
+    item_id: &str,
+    initial: bool,
+    collection: &str,
+    on_toggled: F,
+) -> Button
 where
     F: Fn(bool) + 'static,
 {
@@ -226,12 +234,13 @@ where
     let glyph = Label::new(Some(if initial { "♥" } else { "♡" }));
     glyph.add_css_class("jg-heart-glyph");
     button.set_child(Some(&glyph));
-    update_heart(&button, initial);
+    update_heart(&button, initial, collection);
 
     let state = Rc::new(Cell::new(initial));
     let pending = Rc::new(Cell::new(false));
     let on_toggled = Rc::new(on_toggled);
 
+    let collection = collection.to_string();
     let item_id = item_id.to_string();
     let ctx_click = ctx.clone();
     button.connect_clicked(move |clicked| {
@@ -248,6 +257,7 @@ where
         let state = state.clone();
         let pending = pending.clone();
         let on_toggled = on_toggled.clone();
+        let collection = collection.clone();
         let ctx_done = ctx_click.clone();
 
         spawn_task(
@@ -261,7 +271,7 @@ where
                 match result {
                     Ok(()) => {
                         state.set(next);
-                        update_heart(&button, next);
+                        update_heart(&button, next, &collection);
                         on_toggled(next);
                     }
                     Err(err) => {
@@ -382,7 +392,7 @@ impl TrackListOptions {
         }
     }
 
-    /// A local-only list: no hearts, no server-side menu entries.
+    /// A local-only list: no server-backed menu entries.
     pub fn offline() -> Self {
         Self {
             thumbnails: false,
@@ -392,8 +402,9 @@ impl TrackListOptions {
     }
 }
 
-/// Builds a playable list of tracks with per-row hearts, artwork, now-playing
-/// highlighting, and a right-click Play next / Add to queue menu.
+/// Builds a playable list of tracks with artwork, now-playing highlighting,
+/// and a per-row options button (also on right-click): the like toggle, queue
+/// actions, playlist and download.
 pub fn build_track_list(
     ctx: &UiContext,
     initial_tracks: Vec<Track>,
@@ -407,6 +418,196 @@ pub fn build_track_list(
 
     let tracks: Rc<RefCell<Vec<Track>>> = Rc::new(RefCell::new(initial_tracks));
 
+    // ----- shared row menu: right-click and the row's … button -----
+    // The menu is a layer in the window overlay; the page host gives it a
+    // stable coordinate space to anchor to.
+    let anchor: gtk4::Widget = ctx
+        .nav
+        .host_widget()
+        .map(|host| host.upcast())
+        .unwrap_or_else(|| list.clone().upcast());
+    let menu_box = GtkBox::new(Orientation::Vertical, 2);
+    // Handlers stored inside the menu hold it weakly: the menu owns them.
+    let menu_weak = ctx.track_menu.downgrade();
+    let close_menu: Rc<dyn Fn()> = {
+        let menu_weak = menu_weak.clone();
+        Rc::new(move || {
+            if let Some(menu) = menu_weak.upgrade() {
+                menu.close();
+            }
+        })
+    };
+
+    let target: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
+
+    let play_next = menu_item("Play next");
+    let add_queue = menu_item("Add to queue");
+    let add_playlist = menu_item("Add to playlist…");
+    let download = menu_item("Download");
+    let like = menu_item("Like");
+
+    // The like toggle leads the menu; the other actions follow it.
+    // Server-backed actions have no meaning on the downloads page.
+    if !options.offline {
+        menu_box.append(&like);
+        menu_box.append(&menu_rule());
+    }
+    menu_box.append(&play_next);
+    menu_box.append(&add_queue);
+    if !options.offline {
+        menu_box.append(&add_playlist);
+        menu_box.append(&download);
+    }
+
+    {
+        let controller = ctx.controller.clone();
+        let options = options.clone();
+        let tracks = tracks.clone();
+        let target = target.clone();
+        let close_menu = close_menu.clone();
+        play_next.connect_clicked(move |_| {
+            close_menu();
+            let Some(index) = *target.borrow() else {
+                return;
+            };
+            let tracks = tracks.borrow();
+            if let Some(track) = tracks.get(index) {
+                options.source.play_next(&controller, track);
+            }
+        });
+    }
+    {
+        let controller = ctx.controller.clone();
+        let options = options.clone();
+        let tracks = tracks.clone();
+        let target = target.clone();
+        let close_menu = close_menu.clone();
+        add_queue.connect_clicked(move |_| {
+            close_menu();
+            let Some(index) = *target.borrow() else {
+                return;
+            };
+            let tracks = tracks.borrow();
+            if let Some(track) = tracks.get(index) {
+                options
+                    .source
+                    .add_to_queue(&controller, std::slice::from_ref(track));
+            }
+        });
+    }
+    {
+        let ctx = ctx.clone();
+        let tracks = tracks.clone();
+        let target = target.clone();
+        let menu_weak = menu_weak.clone();
+        let menu_box = menu_box.clone();
+        add_playlist.connect_clicked(move |_| {
+            let Some(index) = *target.borrow() else {
+                return;
+            };
+            let track = tracks.borrow().get(index).cloned();
+            if let (Some(track), Some(menu)) = (track, menu_weak.upgrade()) {
+                show_playlist_chooser(&ctx, &menu, &menu_box, &track);
+            }
+        });
+    }
+    {
+        let ctx = ctx.clone();
+        let tracks = tracks.clone();
+        let target = target.clone();
+        let close_menu = close_menu.clone();
+        download.connect_clicked(move |_| {
+            close_menu();
+            let Some(index) = *target.borrow() else {
+                return;
+            };
+            let track = tracks.borrow().get(index).cloned();
+            if let Some(track) = track {
+                let client = ctx.client.clone();
+                ctx.downloads
+                    .download_tracks(&client, std::slice::from_ref(&track));
+            }
+        });
+    }
+    {
+        let ctx = ctx.clone();
+        let tracks = tracks.clone();
+        let target = target.clone();
+        let close_menu = close_menu.clone();
+        let list = list.clone();
+        let options = options.clone();
+        like.connect_clicked(move |_| {
+            close_menu();
+            let Some(index) = *target.borrow() else {
+                return;
+            };
+            let Some(track) = tracks.borrow().get(index).cloned() else {
+                return;
+            };
+            // One "liked" state for the whole app: the Liked Songs favorite
+            // and the thumbs rating move together.
+            let next = !track.is_favorite();
+            let rating = if next { Some(true) } else { None };
+            let client = ctx.client.clone();
+            let ctx_done = ctx.clone();
+            let tracks = tracks.clone();
+            let list = list.clone();
+            let options = options.clone();
+            spawn_task(
+                async move {
+                    api::set_favorite(&client, &track.id, next).await?;
+                    api::set_rating(&client, &track.id, rating).await
+                },
+                move |result| match result {
+                    Ok(()) => {
+                        if let Some(track) = tracks.borrow_mut().get_mut(index) {
+                            track.user_data.is_favorite = next;
+                            track.user_data.likes = rating;
+                        }
+                        if !next && options.remove_on_unfavorite {
+                            if let Some(row) = list.row_at_index(index as i32) {
+                                list.remove(&row);
+                            }
+                            {
+                                let mut tracks = tracks.borrow_mut();
+                                if index < tracks.len() {
+                                    tracks.remove(index);
+                                }
+                            }
+                            let len = tracks.borrow().len();
+                            if let Some(callback) = &options.on_tracks_changed {
+                                callback(len);
+                            }
+                        }
+                    }
+                    Err(err) => report_action_error(&ctx_done, "update the like", &err),
+                },
+            );
+        });
+    }
+
+    // Labels reflect the track the menu was opened on.
+    let sync: Rc<dyn Fn()> = {
+        let target = target.clone();
+        let tracks = tracks.clone();
+        let like = like.clone();
+        Rc::new(move || {
+            let Some(index) = *target.borrow() else {
+                return;
+            };
+            let tracks = tracks.borrow();
+            let Some(track) = tracks.get(index) else {
+                return;
+            };
+            like.set_label(if track.is_favorite() {
+                "Unlike"
+            } else {
+                "Like"
+            });
+        })
+    };
+
+    // ----- rows -----
     {
         let initial = tracks.borrow().clone();
         for (position, track) in initial.iter().enumerate() {
@@ -486,70 +687,66 @@ pub fn build_track_list(
                 body.append(&duration);
             }
 
+            let options_button = track_menu_button();
+            body.append(&options_button);
+
+            let remove_button = if let Some(on_remove) = options.on_remove.clone() {
+                let remove = Button::with_label("×");
+                remove.add_css_class("jg-queue-remove");
+                remove.set_tooltip_text(Some("Remove from the playlist"));
+                body.append(&remove);
+                Some((remove, on_remove))
+            } else {
+                None
+            };
+
             let row = ListBoxRow::new();
             row.add_css_class("jg-row");
             row.set_widget_name(&track.id);
             row.set_child(Some(&body));
 
-            if !options.offline {
-                let tracks_fav = tracks.clone();
-                let row_weak = row.downgrade();
-                let list_weak = list.downgrade();
-                let options_fav = options.clone();
-                let heart = favorite_button(ctx, &track.id, track.is_favorite(), move |favorite| {
-                    let Some(row) = row_weak.upgrade() else {
+            if let Some((remove, on_remove)) = remove_button {
+                let row = row.downgrade();
+                let list = list.clone();
+                let track = track.clone();
+                remove.connect_clicked(move |_| {
+                    if let Some(row) = row.upgrade() {
+                        if row.parent().is_some() {
+                            list.remove(&row);
+                        }
+                    }
+                    on_remove(track.clone());
+                });
+            }
+
+            {
+                let row = row.downgrade();
+                let menu_weak = menu_weak.clone();
+                let menu_box = menu_box.clone();
+                let target = target.clone();
+                let anchor = anchor.clone();
+                let sync = sync.clone();
+                options_button.connect_clicked(move |button| {
+                    let Some(row) = row.upgrade() else {
                         return;
                     };
                     let index = row.index();
                     if index < 0 {
                         return;
                     }
-                    let index = index as usize;
+                    *target.borrow_mut() = Some(index as usize);
+                    sync();
+                    if let (Some(menu), Some(bounds)) =
+                        (menu_weak.upgrade(), button.compute_bounds(&anchor))
                     {
-                        let mut tracks = tracks_fav.borrow_mut();
-                        if let Some(track) = tracks.get_mut(index) {
-                            track.user_data.is_favorite = favorite;
-                        }
-                    }
-                    if !favorite && options_fav.remove_on_unfavorite {
-                        if let Some(list) = list_weak.upgrade() {
-                            if row.parent().is_some() {
-                                list.remove(&row);
-                            }
-                        }
-                        {
-                            let mut tracks = tracks_fav.borrow_mut();
-                            if index < tracks.len() {
-                                tracks.remove(index);
-                            }
-                        }
-                        let len = tracks_fav.borrow().len();
-                        if let Some(callback) = &options_fav.on_tracks_changed {
-                            callback(len);
-                        }
+                        menu.open(
+                            &anchor,
+                            f64::from(bounds.x()),
+                            f64::from(bounds.y()) + f64::from(bounds.height()),
+                            &menu_box,
+                        );
                     }
                 });
-                body.append(&heart);
-            }
-
-            if let Some(on_remove) = options.on_remove.clone() {
-                let remove = Button::with_label("×");
-                remove.add_css_class("jg-queue-remove");
-                remove.set_tooltip_text(Some("Remove from the playlist"));
-                {
-                    let row_weak = row.downgrade();
-                    let list_weak = list.downgrade();
-                    let track = track.clone();
-                    remove.connect_clicked(move |_| {
-                        if let (Some(row), Some(list)) = (row_weak.upgrade(), list_weak.upgrade()) {
-                            if row.parent().is_some() {
-                                list.remove(&row);
-                            }
-                        }
-                        on_remove(track.clone());
-                    });
-                }
-                body.append(&remove);
             }
 
             list.append(&row);
@@ -570,145 +767,44 @@ pub fn build_track_list(
         });
     }
 
-    // Right-click: Play next / Add to queue.
+    // Right-click opens the same menu at the pointer.
     {
-        let menu = Popover::new();
-        menu.add_css_class("jg-menu");
-        menu.set_has_arrow(false);
-        // Anchor the menu to the page host instead of the list: a popover
-        // parented inside a scrolled area drags the scroll position along
-        // when its content changes (e.g. the playlist chooser appearing).
-        let anchor: gtk4::Widget = ctx
-            .nav
-            .host_widget()
-            .map(|host| host.upcast())
-            .unwrap_or_else(|| list.clone().upcast());
-        menu.set_parent(&anchor);
-        let menu_box = GtkBox::new(Orientation::Vertical, 2);
-        menu.set_child(Some(&menu_box));
+        let menu_weak = menu_weak.clone();
+        let menu_box = menu_box.clone();
+        let target = target.clone();
+        let sync = sync.clone();
+        let list_for_click = list.clone();
+        let anchor = anchor.clone();
+        let gesture = GestureClick::new();
+        gesture.set_button(3);
+        gesture.connect_pressed(move |_, _, x, y| {
+            let Some(row) = list_for_click.row_at_y(y as i32) else {
+                return;
+            };
+            // The gesture reports coordinates inside the list; the menu is
+            // anchored to the host, so translate across the hierarchy.
+            let (px, py) = list_for_click
+                .compute_bounds(&anchor)
+                .map(|bounds| (f64::from(bounds.x()) + x, f64::from(bounds.y()) + y))
+                .unwrap_or((x, y));
+            *target.borrow_mut() = Some(row.index() as usize);
+            sync();
+            if let Some(menu) = menu_weak.upgrade() {
+                menu.open(&anchor, px, py, &menu_box);
+            }
+        });
+        list.add_controller(gesture);
+    }
 
-        let play_next = Button::with_label("Play next");
-        play_next.add_css_class("jg-menu-item");
-        let add_queue = Button::with_label("Add to queue");
-        add_queue.add_css_class("jg-menu-item");
-        let add_playlist = Button::with_label("Add to playlist…");
-        add_playlist.add_css_class("jg-menu-item");
-        let download = Button::with_label("Download");
-        download.add_css_class("jg-menu-item");
-        menu_box.append(&play_next);
-        menu_box.append(&add_queue);
-        // Server-backed actions have no meaning on the downloads page.
-        if !options.offline {
-            menu_box.append(&add_playlist);
-            menu_box.append(&download);
-        }
-
-        let target: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
-
-        {
-            let menu = menu.clone();
-            let target = target.clone();
-            let list_for_click = list.clone();
-            let anchor = anchor.clone();
-            let gesture = GestureClick::new();
-            gesture.set_button(3);
-            gesture.connect_pressed(move |_, _, x, y| {
-                let Some(row) = list_for_click.row_at_y(y as i32) else {
-                    return;
-                };
-                // The gesture reports coordinates inside the list; the menu is
-                // anchored to the host, so translate across the hierarchy.
-                let (px, py) = list_for_click
-                    .compute_bounds(&anchor)
-                    .map(|bounds| (f64::from(bounds.x()) + x, f64::from(bounds.y()) + y))
-                    .unwrap_or((x, y));
-                let rect = gtk4::gdk::Rectangle::new(px as i32, py as i32, 1, 1);
-                menu.set_pointing_to(Some(&rect));
-                *target.borrow_mut() = Some(row.index() as usize);
-                menu.popup();
-            });
-            list.add_controller(gesture);
-        }
-
-        // The menu is no longer a child of the list, so tear it down with it.
-        {
-            let menu = menu.clone();
-            list.connect_destroy(move |_| {
-                menu.popdown();
-                menu.unparent();
-            });
-        }
-
-        {
-            let controller = ctx.controller.clone();
-            let options = options.clone();
-            let tracks = tracks.clone();
-            let target = target.clone();
-            let menu = menu.clone();
-            play_next.connect_clicked(move |_| {
-                menu.popdown();
-                let Some(index) = *target.borrow() else {
-                    return;
-                };
-                let tracks = tracks.borrow();
-                if let Some(track) = tracks.get(index) {
-                    options.source.play_next(&controller, track);
-                }
-            });
-        }
-        {
-            let controller = ctx.controller.clone();
-            let options = options.clone();
-            let tracks = tracks.clone();
-            let target = target.clone();
-            let menu = menu.clone();
-            add_queue.connect_clicked(move |_| {
-                menu.popdown();
-                let Some(index) = *target.borrow() else {
-                    return;
-                };
-                let tracks = tracks.borrow();
-                if let Some(track) = tracks.get(index) {
-                    options
-                        .source
-                        .add_to_queue(&controller, std::slice::from_ref(track));
-                }
-            });
-        }
-        {
-            let ctx = ctx.clone();
-            let tracks = tracks.clone();
-            let target = target.clone();
-            let menu = menu.clone();
-            let menu_box = menu_box.clone();
-            add_playlist.connect_clicked(move |_| {
-                let Some(index) = *target.borrow() else {
-                    return;
-                };
-                let track = tracks.borrow().get(index).cloned();
-                if let Some(track) = track {
-                    show_playlist_chooser(&ctx, &menu, &menu_box, &track);
-                }
-            });
-        }
-        {
-            let ctx = ctx.clone();
-            let tracks = tracks.clone();
-            let target = target.clone();
-            let menu = menu.clone();
-            download.connect_clicked(move |_| {
-                menu.popdown();
-                let Some(index) = *target.borrow() else {
-                    return;
-                };
-                let track = tracks.borrow().get(index).cloned();
-                if let Some(track) = track {
-                    let client = ctx.client.clone();
-                    ctx.downloads
-                        .download_tracks(&client, std::slice::from_ref(&track));
-                }
-            });
-        }
+    // A torn-down list must not leave its menu in the overlay.
+    {
+        let menu_weak = menu_weak.clone();
+        let menu_box = menu_box.clone();
+        list.connect_destroy(move |_| {
+            if let Some(menu) = menu_weak.upgrade() {
+                menu.release(menu_box.upcast_ref());
+            }
+        });
     }
 
     // Now-playing highlight.
@@ -732,6 +828,32 @@ pub fn build_track_list(
     );
 
     list
+}
+
+fn menu_item(label: &str) -> Button {
+    let button = Button::with_label(label);
+    button.add_css_class("jg-menu-item");
+    button.set_halign(Align::Fill);
+    button
+}
+
+fn menu_rule() -> GtkBox {
+    let rule = GtkBox::new(Orientation::Horizontal, 0);
+    rule.add_css_class("jg-rule");
+    rule.set_size_request(-1, 1);
+    rule
+}
+
+/// The ellipsis that opens a track's options menu.
+fn track_menu_button() -> Button {
+    let button = Button::new();
+    button.add_css_class("jg-track-menu-btn");
+    button.set_valign(Align::Center);
+    button.set_tooltip_text(Some("Track options"));
+    let glyph = Label::new(Some("…"));
+    glyph.add_css_class("jg-track-menu-glyph");
+    button.set_child(Some(&glyph));
+    button
 }
 
 /// Downloads every track in `tracks` and reflects the store's live state:
@@ -790,7 +912,7 @@ pub fn download_button(
     button
 }
 
-fn report_playlist_error(ctx: &UiContext, action: &str, err: &anyhow::Error) {
+fn report_action_error(ctx: &UiContext, action: &str, err: &anyhow::Error) {
     if err.downcast_ref::<Unauthorized>().is_some() {
         (ctx.on_logout)();
     } else {
@@ -801,7 +923,7 @@ fn report_playlist_error(ctx: &UiContext, action: &str, err: &anyhow::Error) {
 
 /// Replaces the track context menu with a Jellyfin playlist picker for
 /// `track`: create a new playlist seeded with it, or append it to one.
-fn show_playlist_chooser(ctx: &UiContext, menu: &Popover, menu_box: &GtkBox, track: &Track) {
+fn show_playlist_chooser(ctx: &UiContext, menu: &TrackMenu, menu_box: &GtkBox, track: &Track) {
     while let Some(child) = menu_box.first_child() {
         menu_box.remove(&child);
     }
@@ -836,7 +958,7 @@ fn show_playlist_chooser(ctx: &UiContext, menu: &Popover, menu_box: &GtkBox, tra
                 return;
             }
             if let Some(menu) = menu.upgrade() {
-                menu.popdown();
+                menu.close();
             }
             let client = ctx.client.clone();
             let ctx_done = ctx.clone();
@@ -847,7 +969,7 @@ fn show_playlist_chooser(ctx: &UiContext, menu: &Popover, menu_box: &GtkBox, tra
                 },
                 move |result| match result {
                     Ok(_) => ctx_done.nav.refresh_playlists(),
-                    Err(err) => report_playlist_error(&ctx_done, "create playlist", &err),
+                    Err(err) => report_action_error(&ctx_done, "create playlist", &err),
                 },
             );
         });
@@ -884,7 +1006,7 @@ fn show_playlist_chooser(ctx: &UiContext, menu: &Popover, menu_box: &GtkBox, tra
                             let playlist_id = playlist.id.clone();
                             button.connect_clicked(move |_| {
                                 if let Some(menu) = weak_menu.upgrade() {
-                                    menu.popdown();
+                                    menu.close();
                                 }
                                 let client = ctx.client.clone();
                                 let ctx_done = ctx.clone();
@@ -901,11 +1023,7 @@ fn show_playlist_chooser(ctx: &UiContext, menu: &Popover, menu_box: &GtkBox, tra
                                     },
                                     move |result| {
                                         if let Err(err) = result {
-                                            report_playlist_error(
-                                                &ctx_done,
-                                                "add to playlist",
-                                                &err,
-                                            );
+                                            report_action_error(&ctx_done, "add to playlist", &err);
                                         }
                                     },
                                 );
@@ -921,7 +1039,7 @@ fn show_playlist_chooser(ctx: &UiContext, menu: &Popover, menu_box: &GtkBox, tra
                         .build();
                     label.add_css_class("jg-empty");
                     menu_box.append(&label);
-                    report_playlist_error(&ctx_done, "load playlists", &err);
+                    report_action_error(&ctx_done, "load playlists", &err);
                 }
             }
         },

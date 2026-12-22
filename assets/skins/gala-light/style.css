@@ -306,14 +306,14 @@ button.jg-queue-remove:hover {
   padding: 10px 16px 16px 16px;
 }
 
-popover.jg-menu {
+.jg-menu {
   background-color: #0d181b;
   border: 1px solid var(--jg-line-strong);
   border-radius: 2px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
 }
 
-popover.jg-menu button.jg-menu-item {
+.jg-menu button.jg-menu-item {
   font-family: var(--jg-font-label);
   font-size: 10px;
   letter-spacing: 0.12em;
@@ -321,13 +321,13 @@ popover.jg-menu button.jg-menu-item {
   border-radius: 1px;
 }
 
-popover.jg-menu label.jg-menu-heading {
+.jg-menu label.jg-menu-heading {
   font-size: 8px;
   letter-spacing: 0.22em;
   color: var(--jg-accent);
 }
 
-popover.jg-menu checkbutton.jg-menu-check {
+.jg-menu checkbutton.jg-menu-check {
   font-family: var(--jg-font-label);
   font-size: 10px;
   letter-spacing: 0.1em;
@@ -806,7 +806,7 @@ button.jg-play {
   border-top-color: rgba(125, 95, 40, 0.28);
 }
 
-popover.jg-menu {
+.jg-menu {
   background-color: #f7f1e2;
   box-shadow: 0 16px 40px rgba(58, 44, 18, 0.28);
 }

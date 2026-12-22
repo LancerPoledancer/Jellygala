@@ -287,6 +287,32 @@ button.jg-heart-btn:hover {
   font-size: 15px;
 }
 
+/* Per-row options: an ellipsis that opens the same menu as right-click. */
+
+button.jg-track-menu-btn {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: var(--jg-muted);
+}
+
+button.jg-track-menu-btn:hover {
+  background-color: var(--jg-accent-wash);
+  color: var(--jg-accent-strong);
+}
+
+.jg-track-menu-glyph {
+  font-size: 15px;
+  font-weight: 700;
+  /* The ellipsis sits on the baseline; lift it to the optical centre. */
+  margin-top: -5px;
+}
+
 .jg-cover {
   border-radius: var(--jg-radius);
   background-color: var(--jg-sunken);
@@ -645,7 +671,16 @@ button.jg-queue-remove:hover {
 
 /* ---------- Popovers and menus ---------- */
 
-popover.jg-menu {
+/*
+ * The track menu is an in-window layer, not a popover: a nearly invisible
+ * scrim that catches outside clicks, with the panel floating inside it.
+ */
+
+.jg-menu-layer {
+  background-color: rgba(0, 0, 0, 0.04);
+}
+
+.jg-menu {
   background-color: var(--jg-panel-raised);
   border: 1px solid var(--jg-line-strong);
   border-radius: var(--jg-radius);
@@ -653,12 +688,7 @@ popover.jg-menu {
   padding: 6px;
 }
 
-popover.jg-menu contents {
-  background: transparent;
-  padding: 0;
-}
-
-popover.jg-menu button.jg-menu-item {
+.jg-menu button.jg-menu-item {
   min-height: 28px;
   padding: 2px 10px;
   border: none;
@@ -669,11 +699,11 @@ popover.jg-menu button.jg-menu-item {
   font-size: 12px;
 }
 
-popover.jg-menu button.jg-menu-item:hover {
+.jg-menu button.jg-menu-item:hover {
   background-color: var(--jg-accent-wash);
 }
 
-popover.jg-menu label.jg-menu-heading {
+.jg-menu label.jg-menu-heading {
   font-family: var(--jg-font-label);
   font-size: 9px;
   font-weight: 700;
@@ -683,7 +713,7 @@ popover.jg-menu label.jg-menu-heading {
   padding: 4px 10px 2px 10px;
 }
 
-popover.jg-menu checkbutton.jg-menu-check {
+.jg-menu checkbutton.jg-menu-check {
   min-height: 26px;
   padding: 1px 8px;
   border-radius: 6px;
@@ -748,7 +778,7 @@ label.jg-suggestion-kind {
   color: var(--jg-muted);
 }
 
-popover.jg-menu checkbutton.jg-menu-check:hover {
+.jg-menu checkbutton.jg-menu-check:hover {
   background-color: var(--jg-accent-wash);
 }
 

@@ -18,6 +18,7 @@ use crate::ui::playback::PlaybackBar;
 use crate::ui::queue::QueuePanel;
 use crate::ui::settings::SettingsPanel;
 use crate::ui::sidebar::Sidebar;
+use crate::ui::track_menu::TrackMenu;
 use crate::ui::{add_shortcut, spawn_task, Notice, SnapshotBus};
 
 const ART_CACHE_CAPACITY: usize = 96;
@@ -213,7 +214,7 @@ pub fn build(
     manager: &Rc<SkinManager>,
     notice: Notice,
     on_logout: Rc<dyn Fn()>,
-) -> GtkBox {
+) -> gtk4::Widget {
     let client = match Client::from_session(&session) {
         Ok(client) => client,
         Err(err) => {
@@ -221,6 +222,7 @@ pub fn build(
                 &format!("Could not initialize the Jellyfin client: {err:#}"),
                 on_logout,
             )
+            .upcast()
         }
     };
 
@@ -390,6 +392,10 @@ pub fn build(
     content_host.set_hexpand(true);
     content_host.set_vexpand(true);
 
+    // Track options live inside the window too: a native popover is a
+    // separate X11 window that can leave the app's bounds or workspace.
+    let track_menu = TrackMenu::new();
+
     let navigator = Navigator::new(
         &content_host,
         client.clone(),
@@ -398,6 +404,7 @@ pub fn build(
         art.clone(),
         notice.clone(),
         on_logout.clone(),
+        &track_menu,
     );
     // ----- search: suggestions while typing, full page on commit -----
     let suggestion_list = GtkBox::new(Orientation::Vertical, 0);
@@ -534,7 +541,13 @@ pub fn build(
     root.set_vexpand(true);
     root.append(&playback.root);
     root.add_controller(keyboard_shortcuts(window, &controller, &settings, &search));
-    root
+
+    // The track menu spans the whole window - toolbar, page and transport -
+    // so it has room to hang below any row without being clipped.
+    let window_overlay = Overlay::new();
+    window_overlay.set_child(Some(&root));
+    window_overlay.add_overlay(track_menu.root());
+    window_overlay.upcast()
 }
 
 /// Keyboard bindings for the whole browse view. Space is left alone while a
