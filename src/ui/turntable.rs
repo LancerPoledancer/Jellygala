@@ -5,13 +5,12 @@
 //! record whenever a track is loaded. Rotation stops when playback pauses or
 //! when GTK animations are disabled.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gtk4::prelude::*;
-use gtk4::{cairo, gdk, glib, Align, Box as GtkBox, DrawingArea, Label, Orientation};
+use gtk4::{cairo, gdk, glib, Align, Box as GtkBox, DrawingArea, Orientation};
 
 use crate::jellyfin::client::Client;
 use crate::playback_controller::{PlaybackController, PlaybackSnapshot};
@@ -20,14 +19,21 @@ use crate::ui::snapshots::SnapshotBus;
 
 const TURNTABLE_ART_SIZE: u32 = 360;
 
-const TICK_MS: u64 = 33;
-const ANGLE_PER_TICK: f64 = 0.045;
+/// Rotation speed in radians per second; the frame clock supplies the time
+/// delta so the record turns at the same speed on any refresh rate.
+const ANGLE_PER_SEC: f64 = 1.36;
 
 /// Platter geometry as fractions of the canvas size, shared by the drawing
-/// and hit-testing code.
-const PLATTER_CX: f64 = 0.42;
-const PLATTER_CY: f64 = 0.53;
-const PLATTER_R: f64 = 0.335;
+/// and hit-testing code. The record is deliberately too large for the panel:
+/// it overflows the left, top, and bottom edges.
+const PLATTER_CX: f64 = 0.10;
+const PLATTER_CY: f64 = 0.52;
+const PLATTER_R: f64 = 0.85;
+
+/// Centre and radius of the record for a canvas size.
+fn platter(w: f64, h: f64) -> (f64, f64, f64) {
+    (w * PLATTER_CX, h * PLATTER_CY, h * PLATTER_R)
+}
 
 struct TurntableState {
     angle: f64,
@@ -38,14 +44,14 @@ struct TurntableState {
     art_token: u64,
 }
 
-/// Builds the "Now Spinning" turntable panel.
+/// Builds the turntable view.
 pub fn build(
     controller: &Rc<PlaybackController>,
     client: &Client,
     bus: &SnapshotBus,
     art: &ArtCache,
 ) -> GtkBox {
-    let root = GtkBox::new(Orientation::Vertical, 8);
+    let root = GtkBox::new(Orientation::Vertical, 0);
     root.add_css_class("jg-panel");
     root.add_css_class("jg-turntable-panel");
     root.set_size_request(318, 288);
@@ -53,10 +59,6 @@ pub fn build(
     root.set_vexpand(true);
     root.set_halign(Align::Fill);
     root.set_valign(Align::Fill);
-
-    let heading = Label::builder().label("Now Spinning").xalign(0.0).build();
-    heading.add_css_class("jg-panel-title");
-    root.append(&heading);
 
     let canvas = DrawingArea::new();
     canvas.add_css_class("jg-turntable-draw");
@@ -117,26 +119,30 @@ pub fn build(
         canvas.add_controller(motion);
     }
 
-    // Animation timer: stops as soon as the Home view is torn down.
+    // Animation: driven by the frame clock so the record turns once per
+    // rendered frame (vsync) instead of on a coarse timer. Stops as soon as
+    // the Home view is torn down.
     {
-        let weak_canvas = canvas.downgrade();
         let weak_state = Rc::downgrade(&state);
-        glib::timeout_add_local(Duration::from_millis(TICK_MS), move || {
-            let Some(canvas) = weak_canvas.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
+        let last_frame = Cell::new(-1i64);
+        canvas.add_tick_callback(move |canvas, clock| {
             let Some(state) = weak_state.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            if !canvas.is_mapped() {
+            let now = clock.frame_time();
+            let previous = last_frame.get();
+            last_frame.set(now);
+            if !canvas.is_mapped() || previous < 0 {
                 return glib::ControlFlow::Continue;
             }
+            // Clamp the delta so a stalled frame doesn't make the disc jump.
+            let delta = ((now - previous) as f64 / 1_000_000.0).min(0.1);
             let animations = gtk4::Settings::default()
                 .map(|settings| settings.is_gtk_enable_animations())
                 .unwrap_or(true);
             let mut state = state.borrow_mut();
             if animations && state.playing && state.has_track {
-                state.angle = (state.angle + ANGLE_PER_TICK) % TAU;
+                state.angle = (state.angle + ANGLE_PER_SEC * delta) % TAU;
                 drop(state);
                 canvas.queue_draw();
             }
@@ -385,9 +391,9 @@ fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, width: f64, height: f64, ra
 fn disc_hit(canvas: &DrawingArea, x: f64, y: f64) -> bool {
     let w = f64::from(canvas.width());
     let h = f64::from(canvas.height());
-    let dx = x - w * PLATTER_CX;
-    let dy = y - h * PLATTER_CY;
-    let disc_r = h.min(w) * PLATTER_R;
+    let (cx, cy, disc_r) = platter(w, h);
+    let dx = x - cx;
+    let dy = y - cy;
     dx * dx + dy * dy <= disc_r * disc_r
 }
 
@@ -403,68 +409,12 @@ fn draw(area: &DrawingArea, cr: &cairo::Context, width: i32, height: i32, state:
     cr.set_line_join(cairo::LineJoin::Round);
     cr.set_line_cap(cairo::LineCap::Round);
 
-    // ----- plinth -----
-    let margin = 6.0;
-    let plinth_w = w - margin * 2.0;
-    let plinth_h = h - margin * 2.0;
-    let plinth_top = if light {
-        Color {
-            r: 0.93,
-            g: 0.90,
-            b: 0.84,
-            a: 1.0,
-        }
-    } else {
-        Color {
-            r: 0.12,
-            g: 0.11,
-            b: 0.10,
-            a: 1.0,
-        }
-    };
-    let plinth_bottom = plinth_top.mix(Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, if light { 0.12 } else { 0.45 });
-
-    cr.set_source_rgba(0.0, 0.0, 0.0, if light { 0.10 } else { 0.35 });
-    rounded_rect(cr, margin, margin + 3.0, plinth_w, plinth_h, 18.0);
-    cr.fill().ok();
-
-    let plinth = cairo::LinearGradient::new(0.0, margin, 0.0, margin + plinth_h);
-    plinth.add_color_stop_rgba(0.0, plinth_top.r, plinth_top.g, plinth_top.b, 1.0);
-    plinth.add_color_stop_rgba(1.0, plinth_bottom.r, plinth_bottom.g, plinth_bottom.b, 1.0);
-    rounded_rect(cr, margin, margin, plinth_w, plinth_h, 18.0);
-    let _ = cr.set_source(&plinth);
-    cr.fill().ok();
-
-    set_color(cr, accent.with_alpha(if light { 0.55 } else { 0.35 }));
-    cr.set_line_width(1.5);
-    rounded_rect(cr, margin + 0.75, margin + 0.75, plinth_w - 1.5, plinth_h - 1.5, 17.25);
-    cr.stroke().ok();
-
-    set_color(cr, accent.with_alpha(0.12));
-    cr.set_line_width(1.0);
-    rounded_rect(cr, margin + 6.0, margin + 6.0, plinth_w - 12.0, plinth_h - 12.0, 13.0);
-    cr.stroke().ok();
-
-    // ----- platter + vinyl -----
-    let disc_r = h.min(w) * PLATTER_R;
-    let cx = w * PLATTER_CX;
-    let cy = h * PLATTER_CY;
+    // ----- vinyl -----
+    let (cx, cy, disc_r) = platter(w, h);
 
     cr.set_source_rgba(0.0, 0.0, 0.0, if light { 0.18 } else { 0.45 });
-    cr.arc(cx + 2.0, cy + 4.0, disc_r + 8.0, 0.0, TAU);
+    cr.arc(cx + 2.0, cy + 4.0, disc_r + 4.0, 0.0, TAU);
     cr.fill().ok();
-
-    let platter = cairo::RadialGradient::new(cx - disc_r * 0.2, cy - disc_r * 0.25, disc_r * 0.1, cx, cy, disc_r + 8.0);
-    platter.add_color_stop_rgba(0.0, 0.32, 0.31, 0.30, 1.0);
-    platter.add_color_stop_rgba(0.75, 0.16, 0.15, 0.15, 1.0);
-    platter.add_color_stop_rgba(1.0, 0.07, 0.07, 0.07, 1.0);
-    cr.arc(cx, cy, disc_r + 8.0, 0.0, TAU);
-    let _ = cr.set_source(&platter);
-    cr.fill().ok();
-    set_color(cr, accent.with_alpha(0.35));
-    cr.set_line_width(1.0);
-    cr.arc(cx, cy, disc_r + 7.0, 0.0, TAU);
-    cr.stroke().ok();
 
     let vinyl = cairo::RadialGradient::new(cx - disc_r * 0.22, cy - disc_r * 0.28, disc_r * 0.05, cx, cy, disc_r);
     vinyl.add_color_stop_rgba(0.0, 0.16, 0.16, 0.18, 1.0);
@@ -568,17 +518,21 @@ fn draw(area: &DrawingArea, cr: &cairo::Context, width: i32, height: i32, state:
     cr.fill().ok();
 
     // ----- tonearm -----
-    // Anchored to the platter (not the canvas) so the arm stays attached to
-    // the record at any aspect ratio, and scaled with the disc.
-    let s = disc_r / 96.5;
-    let pivot_x = cx + disc_r * 1.25;
-    let pivot_y = cy - disc_r * 1.12;
+    // The stand-off hugs the record's edge so the right side of the panel
+    // stays free, and the arm reaches deep across the vinyl.
+    let s = (disc_r / 96.5).min(3.0);
+    let pivot_x = (w * 0.52).max(cx + disc_r + 14.0 * s);
+    let pivot_y = h * 0.18;
     let (tip_x, tip_y) = if state.has_track {
-        // Needle resting on the outer groove.
-        (cx + disc_r * 0.62, cy - disc_r * 0.05)
+        // Needle resting on the grooves, aligned with the pivot.
+        let dx = pivot_x - cx;
+        let dy = pivot_y - cy;
+        let len = (dx * dx + dy * dy).sqrt().max(1.0);
+        let needle_r = disc_r * 0.52;
+        (cx + dx / len * needle_r, cy + dy / len * needle_r)
     } else {
-        // Arm parked off the platter.
-        (pivot_x + disc_r * 0.22, pivot_y + disc_r * 1.05)
+        // Arm parked away from the record.
+        (pivot_x + w * 0.01, pivot_y + h * 0.50)
     };
     let arm_angle = (tip_y - pivot_y).atan2(tip_x - pivot_x);
 

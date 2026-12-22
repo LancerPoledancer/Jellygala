@@ -718,14 +718,6 @@ button.jg-nav-btn.active .jg-nav-icon {
   text-transform: uppercase;
 }
 
-.jg-turntable-panel {
-  padding: 14px 12px 18px 12px;
-}
-
-.jg-turntable-title {
-  font-weight: 600;
-}
-
 button.jg-heart-btn.active {
   color: var(--jg-accent-strong);
 }
