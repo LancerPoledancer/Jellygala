@@ -2,7 +2,7 @@
 """Generate the raster UI assets for Jellygala.
 
 Everything here is original artwork drawn with Cairo: 9-slice panel frames,
-a film-grain tile, the keyhole-sunburst sigil, and the application icon.
+the keyhole-sunburst sigil, and the application icon.
 
 Usage: python3 tools/make_ui_assets.py
 """
@@ -82,24 +82,6 @@ def frame(path, brass, inner_alpha=0.42, cut=14, size=96, slice_px=32):
 
     surface.write_to_png(path)
     print("wrote", os.path.relpath(path, ROOT), f"({size}x{size}, slice {slice_px})")
-
-
-def grain(path, size=128, seed=0x5EED, strength=20):
-    rng = random.Random(seed)
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
-    ctx = cairo.Context(surface)
-    ctx.set_source_rgba(0, 0, 0, 0)
-    ctx.paint()
-    for _ in range(size * size // 3):
-        x = rng.randrange(size)
-        y = rng.randrange(size)
-        alpha = rng.random() * strength / 255
-        shade = 1.0 if rng.random() > 0.45 else 0.0
-        ctx.set_source_rgba(shade, shade, shade, alpha)
-        ctx.rectangle(x, y, 1, 1)
-        ctx.fill()
-    surface.write_to_png(path)
-    print("wrote", os.path.relpath(path, ROOT))
 
 
 def sigil_path(ctx, cx, cy, radius, ring=True):
@@ -227,7 +209,6 @@ def main():
 
     frame(os.path.join(GALA_UI, "frame-dark.png"), "#c9a45c")
     frame(os.path.join(GALA_UI, "frame-light.png"), "#8a6a2f", inner_alpha=0.5)
-    grain(os.path.join(GALA_UI, "grain.png"))
     sigil(os.path.join(GALA_UI, "sigil.png"))
     sigil(os.path.join(GALA_UI, "sigil-light.png"), brass="#8a6a2f")
     icon(os.path.join(PACKAGING, "jellygala.png"))

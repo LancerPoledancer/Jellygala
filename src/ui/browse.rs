@@ -11,11 +11,12 @@ use crate::jellyfin::api;
 use crate::jellyfin::client::Client;
 use crate::playback_controller::PlaybackController;
 use crate::skin::SkinManager;
-use crate::ui::settings::SettingsMenu;
 use crate::ui::art::ArtCache;
+use crate::ui::components;
 use crate::ui::nav::{Navigator, Route, Section};
 use crate::ui::playback::PlaybackBar;
 use crate::ui::queue::QueuePanel;
+use crate::ui::settings::SettingsMenu;
 use crate::ui::sidebar::Sidebar;
 use crate::ui::{spawn_task, Notice, SnapshotBus};
 
@@ -54,12 +55,6 @@ struct SuggestionItem {
     image_id: String,
     /// Themed icon shown when the item has no image.
     fallback: &'static str,
-}
-
-fn clear_suggestions(list: &GtkBox) {
-    while let Some(child) = list.first_child() {
-        list.remove(&child);
-    }
 }
 
 fn suggestion_row(art: &ArtCache, client: &Client, item: &SuggestionItem) -> Button {
@@ -134,7 +129,7 @@ fn fill_suggestions(
     client: &Client,
     data: &api::SearchResults,
 ) {
-    clear_suggestions(list);
+    components::clear_box(list);
     let mut entries: Vec<SuggestionItem> = Vec::new();
     for artist in &data.artists {
         entries.push(SuggestionItem {
@@ -458,7 +453,7 @@ pub fn build(
             let gen = generation.get().wrapping_add(1);
             generation.set(gen);
             if term.is_empty() || term == *committed.borrow() {
-                clear_suggestions(&list);
+                components::clear_box(&list);
                 popover.popdown();
                 return;
             }

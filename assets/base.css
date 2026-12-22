@@ -30,7 +30,6 @@ window.jg-window {
   --jg-radius: 10px;
   --jg-panel-radius: 16px;
   --jg-panel-border: 12px;
-  --jg-blur: 0px;
   --jg-shadow: none;
   --jg-font-display: "Cantarell", "Noto Sans", sans-serif;
   --jg-font-label: "Cantarell", "Noto Sans", sans-serif;
@@ -42,7 +41,6 @@ window.jg-window {
   --jg-frame-slice: 32;
   --jg-frame-width: 12px;
   --jg-row-radius: 8px;
-  --jg-panel-padding: 14px;
   --jg-control-bg: rgba(255, 255, 255, 0.09);
   --jg-control-bg-hover: rgba(255, 255, 255, 0.17);
   --jg-control-bg-active: rgba(255, 255, 255, 0.24);
@@ -84,10 +82,6 @@ window.jg-window.jg-theme-light {
 /* ---------- Shell ---------- */
 
 .jg-app {
-  background-color: transparent;
-}
-
-.jg-bg {
   background-color: transparent;
 }
 
@@ -165,10 +159,6 @@ button.jg-window-control-close:active {
   background-color: rgba(0, 0, 0, 0.16);
 }
 
-.jg-brand {
-  padding: 2px 4px;
-}
-
 .jg-sigil {
   -gtk-icon-size: 26px;
   opacity: 0.9;
@@ -179,14 +169,6 @@ button.jg-window-control-close:active {
   font-size: 15px;
   letter-spacing: var(--jg-display-tracking);
   color: var(--jg-text);
-}
-
-.jg-tagline {
-  font-family: var(--jg-font-label);
-  font-size: 9px;
-  letter-spacing: var(--jg-label-spacing);
-  text-transform: var(--jg-label-transform);
-  color: var(--jg-muted);
 }
 
 .jg-header-user {
@@ -220,10 +202,6 @@ button.jg-window-control-close:active {
 
 /* ---------- Browse ---------- */
 
-.jg-main {
-  padding: 14px;
-}
-
 .jg-panel {
   background-color: var(--jg-panel);
   border: var(--jg-panel-border) solid transparent;
@@ -235,10 +213,6 @@ button.jg-window-control-close:active {
   box-shadow: var(--jg-shadow);
 }
 
-.jg-panel-header {
-  padding: 2px 4px 0 4px;
-}
-
 .jg-panel-title {
   font-family: var(--jg-font-label);
   font-size: 11px;
@@ -248,29 +222,10 @@ button.jg-window-control-close:active {
   color: var(--jg-soft);
 }
 
-.jg-count {
-  font-family: var(--jg-font-label);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--jg-muted);
-  background-color: var(--jg-sunken);
-  border-radius: 6px;
-  padding: 1px 7px;
-}
-
 .jg-rule {
   margin: 6px 4px;
   min-height: 1px;
   background-color: var(--jg-line);
-}
-
-.jg-panel-body {
-  padding: 2px 0 0 0;
-}
-
-scrolledwindow.jg-panel-body {
-  background: transparent;
 }
 
 .jg-list {
@@ -356,30 +311,11 @@ button.jg-heart-btn:hover {
   font-size: 15px;
 }
 
-.jg-album-header {
-  padding: 2px 4px 6px 4px;
-}
-
 .jg-cover {
   border-radius: var(--jg-radius);
   background-color: var(--jg-sunken);
   border: 1px solid var(--jg-line);
   box-shadow: var(--jg-shadow);
-}
-
-.jg-album-title {
-  font-family: var(--jg-font-display);
-  font-size: 22px;
-  letter-spacing: var(--jg-display-tracking);
-  color: var(--jg-text);
-}
-
-.jg-album-meta {
-  font-family: var(--jg-font-label);
-  font-size: 10px;
-  letter-spacing: var(--jg-label-spacing);
-  text-transform: var(--jg-label-transform);
-  color: var(--jg-muted);
 }
 
 /* ---------- Album cards ---------- */
@@ -551,16 +487,6 @@ button.jg-play {
 
 button.jg-play:hover {
   background-color: var(--jg-accent-strong);
-}
-
-button.jg-link {
-  padding: 0;
-  min-height: 0;
-  border: none;
-  background: none;
-  box-shadow: none;
-  color: var(--jg-accent);
-  font-size: 12px;
 }
 
 /* Section titles that double as navigation ("Recently Played", ...). */
@@ -907,10 +833,6 @@ popover.jg-menu checkbutton.jg-menu-check:hover {
   color: var(--jg-danger);
 }
 
-.jg-status.jg-status-info {
-  color: var(--jg-muted);
-}
-
 /* ---------- Misc ---------- */
 
 .jg-empty {
@@ -923,26 +845,10 @@ popover.jg-menu checkbutton.jg-menu-check:hover {
   color: var(--jg-muted);
 }
 
-.jg-sep {
-  min-width: 1px;
-  min-height: 20px;
-  background-color: var(--jg-line);
-}
-
 .jg-art {
   border-radius: 6px;
   background-color: var(--jg-sunken);
   border: 1px solid var(--jg-line);
-}
-
-separator.jg-divider {
-  background-color: var(--jg-line);
-  min-height: 1px;
-}
-
-paned.jg-paned > separator {
-  background-color: transparent;
-  min-width: 10px;
 }
 
 /* ---------- Scrollbars ---------- */

@@ -1,4 +1,3 @@
-pub mod settings;
 pub mod art;
 pub mod background;
 pub mod browse;
@@ -10,6 +9,7 @@ pub mod lyrics;
 pub mod nav;
 pub mod playback;
 pub mod queue;
+pub mod settings;
 pub mod sidebar;
 pub mod sigil_slider;
 pub mod snapshots;

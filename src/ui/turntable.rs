@@ -1,9 +1,11 @@
-//! Cosmetic turntable for the Home right-side panel.
+//! Turntable view: a spinning record with the current album art as its center
+//! label, a tonearm that rests on the record whenever a track is loaded, and
+//! the lyrics panel on the right.
 //!
-//! The widget is purely decorative: it paints a plinth, spinning vinyl with
-//! the current album art as the center label, and a tonearm that rests on the
-//! record whenever a track is loaded. Rotation stops when playback pauses or
-//! when GTK animations are disabled.
+//! The static record body and tonearm are cached in offscreen surfaces, and
+//! the rotating label is a separate small canvas, so a spinning frame only
+//! repaints the label. Rotation stops when playback pauses or when GTK
+//! animations are disabled.
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;

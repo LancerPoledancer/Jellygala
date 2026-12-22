@@ -86,13 +86,23 @@ src/
     auth.rs               — POST /Users/AuthenticateByName
     api.rs                — /Artists and /Items browse endpoints
   ui/
-    login.rs              — server/username/password form
-    browse.rs             — artist/album/track columns and album art cache
+    browse.rs             — shell: header, toolbar, sidebar, content, queue, transport
+    nav.rs                — routing and the shared UI context
+    components.rs         — shared widgets: track lists, cards, section headers
+    home.rs               — Home shelves
+    library.rs            — browse and search pages
+    sidebar.rs            — navigation rail and playlist section
     playback.rs           — transport bar: position, shuffle, repeat, volume
     queue.rs              — slide-over queue panel
-    appearance.rs         — theme/skin switcher
+    turntable.rs          — spinning record view
+    lyrics.rs             — lyrics panel shown beside the turntable
+    sigil_slider.rs       — custom-drawn slider rail
+    settings.rs           — settings menu: appearance and account
+    snapshots.rs          — playback snapshot bus
+    window_controls.rs    — custom window buttons
     art.rs                — in-memory art cache
     background.rs         — themed window background
+    login.rs              — server/username/password form
   tests.rs                — mock-server integration tests
 assets/
   base.css                — structural stylesheet (first layer)

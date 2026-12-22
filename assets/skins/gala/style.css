@@ -93,13 +93,6 @@ headerbar.jg-header {
   color: var(--jg-text);
 }
 
-.jg-tagline {
-  font-size: 8px;
-  letter-spacing: 0.28em;
-  color: var(--jg-accent);
-  opacity: 0.85;
-}
-
 .jg-header-user {
   color: var(--jg-muted);
 }
@@ -124,26 +117,10 @@ headerbar.jg-header {
     inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
-.jg-panel-header {
-  padding: 4px 6px 0 6px;
-}
-
 .jg-panel-title {
   font-size: 10px;
   letter-spacing: 0.22em;
   color: var(--jg-accent);
-}
-
-.jg-count {
-  font-family: var(--jg-font-display);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--jg-soft);
-  background-color: transparent;
-  border: 1px solid var(--jg-line-strong);
-  border-radius: 2px;
-  padding: 0 6px;
 }
 
 .jg-rule {
@@ -208,10 +185,6 @@ headerbar.jg-header {
 
 /* ---------- Album header ---------- */
 
-.jg-album-header {
-  padding: 2px 4px 8px 4px;
-}
-
 .jg-cover {
   border: 1px solid var(--jg-accent);
   border-radius: 2px;
@@ -225,20 +198,6 @@ headerbar.jg-header {
   box-shadow:
     0 0 0 4px rgba(125, 95, 40, 0.10),
     0 6px 18px rgba(58, 44, 18, 0.22);
-}
-
-.jg-album-title {
-  font-family: var(--jg-font-display);
-  font-size: 21px;
-  font-weight: 600;
-  color: var(--jg-text);
-}
-
-.jg-album-meta {
-  font-family: var(--jg-font-label);
-  font-size: 9px;
-  letter-spacing: 0.22em;
-  color: var(--jg-accent);
 }
 
 /* ---------- Buttons ---------- */
@@ -852,12 +811,6 @@ button.jg-heart-btn.active {
     rgba(201, 164, 92, 0.26),
     transparent 72%
   );
-}
-
-.jg-transport .jg-count {
-  background-color: transparent;
-  border: 1px solid rgba(201, 164, 92, 0.28);
-  color: rgba(201, 164, 92, 0.85);
 }
 
 /* ---------- Album cards: framed plates, no boxes ---------- */

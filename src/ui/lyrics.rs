@@ -15,6 +15,7 @@ use gtk4::{glib, Align, Box as GtkBox, Label, Orientation, PolicyType, ScrolledW
 use crate::jellyfin::api;
 use crate::jellyfin::client::Client;
 use crate::playback_controller::PlaybackController;
+use crate::ui::components;
 use crate::ui::snapshots::SnapshotBus;
 use crate::ui::spawn_task;
 
@@ -22,12 +23,6 @@ use crate::ui::spawn_task;
 struct Line {
     label: Label,
     start_secs: Option<u64>,
-}
-
-fn clear_list(list: &GtkBox) {
-    while let Some(child) = list.first_child() {
-        list.remove(&child);
-    }
 }
 
 /// Eases the viewport towards `target` instead of snapping, so the lyrics
@@ -207,7 +202,7 @@ pub fn build(controller: &Rc<PlaybackController>, client: &Client, bus: &Snapsho
                     track.set_label("");
                 }
                 if let Some(list) = list_weak.upgrade() {
-                    clear_list(&list);
+                    components::clear_box(&list);
                 }
                 lines.borrow_mut().clear();
                 return;
@@ -240,7 +235,7 @@ pub fn build(controller: &Rc<PlaybackController>, client: &Client, bus: &Snapsho
                     let Some(list) = list_weak.upgrade() else {
                         return;
                     };
-                    clear_list(&list);
+                    components::clear_box(&list);
                     active.set(-1);
                     scroll_anim.set(scroll_anim.get().wrapping_add(1));
                     if let Some(scroll) = scroll_weak.upgrade() {

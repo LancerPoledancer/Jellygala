@@ -43,10 +43,6 @@ const BUILTIN_SKINS: &[BuiltinSkin] = &[
                 include_bytes!("../assets/skins/gala/ui/frame-light.png"),
             ),
             (
-                "ui/grain.png",
-                include_bytes!("../assets/skins/gala/ui/grain.png"),
-            ),
-            (
                 "ui/sigil.png",
                 include_bytes!("../assets/skins/gala/ui/sigil.png"),
             ),
