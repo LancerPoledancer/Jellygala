@@ -39,15 +39,12 @@ impl QueuePanel {
         panel.set_size_request(192, -1);
         panel.set_vexpand(true);
 
-        let heading = Label::builder()
-            .label("The Queue")
+        let heading_count = Label::builder()
+            .label("0 In Queue")
             .xalign(0.0)
             .hexpand(true)
             .build();
-        heading.add_css_class("jg-queue-heading");
-
-        let heading_count = Label::new(Some("0"));
-        heading_count.add_css_class("jg-count");
+        heading_count.add_css_class("jg-queue-heading");
 
         let close = Button::builder()
             .icon_name("window-close-symbolic")
@@ -57,7 +54,6 @@ impl QueuePanel {
 
         let header = GtkBox::new(Orientation::Horizontal, 8);
         header.add_css_class("jg-queue-header");
-        header.append(&heading);
         header.append(&heading_count);
         header.append(&close);
 
@@ -163,7 +159,7 @@ impl QueuePanel {
 
     fn rebuild(&self, snapshot: &PlaybackSnapshot, controller: &Rc<PlaybackController>) {
         self.heading_count
-            .set_label(&snapshot.items.len().to_string());
+            .set_label(&format!("{} In Queue", snapshot.items.len()));
 
         let signature = (
             snapshot

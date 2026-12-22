@@ -30,7 +30,6 @@ struct PlaybackBarView {
     cover: glib::WeakRef<Image>,
     shuffle: glib::WeakRef<Button>,
     repeat: glib::WeakRef<Button>,
-    queue_count: glib::WeakRef<Label>,
     volume: glib::WeakRef<Scale>,
     mute: glib::WeakRef<Button>,
     client: Client,
@@ -115,12 +114,9 @@ impl PlaybackBar {
             .tooltip_text("Queue")
             .build();
         queue_button.add_css_class("jg-icon-btn");
-        let queue_count = Label::new(Some("0"));
-        queue_count.add_css_class("jg-count");
         let queue_box = GtkBox::new(Orientation::Horizontal, 4);
         queue_box.set_valign(Align::Center);
         queue_box.append(&queue_button);
-        queue_box.append(&queue_count);
 
         let row1 = GtkBox::new(Orientation::Horizontal, 8);
         row1.append(&cover);
@@ -248,7 +244,6 @@ impl PlaybackBar {
             cover: cover.downgrade(),
             shuffle: shuffle.downgrade(),
             repeat: repeat.downgrade(),
-            queue_count: queue_count.downgrade(),
             volume: volume.downgrade(),
             mute: mute.downgrade(),
             client,
@@ -336,7 +331,6 @@ impl PlaybackBarView {
             Some(cover),
             Some(shuffle),
             Some(repeat),
-            Some(queue_count),
             Some(volume),
             Some(mute),
         ) = (
@@ -345,7 +339,6 @@ impl PlaybackBarView {
             self.cover.upgrade(),
             self.shuffle.upgrade(),
             self.repeat.upgrade(),
-            self.queue_count.upgrade(),
             self.volume.upgrade(),
             self.mute.upgrade(),
         )
@@ -404,8 +397,6 @@ impl PlaybackBarView {
             repeat.remove_css_class("active");
         }
         repeat.set_tooltip_text(Some(snapshot.repeat.label()));
-
-        queue_count.set_label(&snapshot.items.len().to_string());
 
         if (volume.value() - snapshot.volume).abs() > 0.002 {
             self.updating_volume.set(true);
