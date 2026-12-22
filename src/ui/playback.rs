@@ -149,8 +149,8 @@ impl PlaybackBar {
         volume.set_valign(Align::Center);
         volume.add_css_class("jg-volume");
         let volume_rail = sigil_slider::wrap(&volume, SigilKind::Volume);
-        volume_rail.set_size_request(112, 42);
-        volume_rail.set_valign(Align::Center);
+        volume_rail.widget.set_size_request(112, 42);
+        volume_rail.widget.set_valign(Align::Center);
 
         let turntable_button = Button::builder()
             .icon_name("media-optical-symbolic")
@@ -176,7 +176,7 @@ impl PlaybackBar {
         row1.append(&next);
         row1.append(&repeat);
         row1.append(&mute);
-        row1.append(&volume_rail);
+        row1.append(&volume_rail.widget);
         row1.append(&speed);
         row1.append(&turntable_button);
         row1.append(&queue_box);
@@ -196,13 +196,13 @@ impl PlaybackBar {
         seek.set_sensitive(false);
         seek.add_css_class("jg-seek");
         let seek_rail = sigil_slider::wrap(&seek, SigilKind::Seek);
-        seek_rail.set_hexpand(true);
-        seek_rail.set_size_request(-1, 42);
-        seek_rail.set_valign(Align::Center);
+        seek_rail.widget.set_hexpand(true);
+        seek_rail.widget.set_size_request(-1, 42);
+        seek_rail.widget.set_valign(Align::Center);
 
         let row2 = GtkBox::new(Orientation::Horizontal, 10);
         row2.append(&time);
-        row2.append(&seek_rail);
+        row2.append(&seek_rail.widget);
 
         root.append(&row1);
         root.append(&row2);
@@ -323,6 +323,7 @@ impl PlaybackBar {
             let seek = seek.downgrade();
             let time = time.downgrade();
             let seeking_until = seeking_until.clone();
+            let seek_rail = seek_rail.clone();
             glib::timeout_add_local(Duration::from_millis(250), move || {
                 let Some(controller) = weak_controller.upgrade() else {
                     return glib::ControlFlow::Break;
@@ -342,9 +343,13 @@ impl PlaybackBar {
                 }
 
                 let duration = controller.duration_secs();
-                let position = controller.position_secs();
+                // Ticks give a sub-second slider position instead of a jump
+                // once per second.
+                let position = controller.position_ticks();
+                let position_secs = position.map(|ticks| ticks / 10_000_000);
                 let active = controller.has_track() && (duration.is_some() || position.is_some());
                 seek.set_sensitive(active);
+                seek_rail.set_buffered(controller.cache_fraction().unwrap_or(0.0));
 
                 let max = duration.unwrap_or(1).max(1) as f64;
                 let adjustment = seek.adjustment();
@@ -357,14 +362,14 @@ impl PlaybackBar {
                     .map(|until| Instant::now() < until)
                     .unwrap_or(false);
                 if active && !user_seeking {
-                    let pos = position.unwrap_or(0) as f64;
-                    if (seek.value() - pos).abs() > 0.5 {
+                    let pos = position.map(|ticks| ticks as f64 / 10_000_000.0).unwrap_or(0.0);
+                    if (seek.value() - pos).abs() > 0.05 {
                         seek.set_value(pos);
                     }
                 }
 
                 let total = duration.unwrap_or(0);
-                let current = position.map(|pos| pos.min(total)).unwrap_or(0);
+                let current = position_secs.map(|pos| pos.min(total)).unwrap_or(0);
                 time.set_label(&format!(
                     "{} / {}",
                     format_time(current),

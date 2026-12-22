@@ -34,6 +34,9 @@ pub struct Player {
     volume: Cell<f64>,
     speed: Cell<f64>,
     applied_speed: Cell<f64>,
+    /// Target of the last accepted seek. Until the position moves past it,
+    /// the pipeline is still re-prerolling and a rate seek would disturb it.
+    seek_target: Cell<Option<gst::ClockTime>>,
     event_handler: EventHandler,
     _bus_guard: gst::bus::BusWatchGuard,
 }
@@ -148,6 +151,7 @@ impl Player {
             volume: Cell::new(1.0),
             speed: Cell::new(1.0),
             applied_speed: Cell::new(1.0),
+            seek_target: Cell::new(None),
             event_handler,
             _bus_guard: bus_guard,
         })
@@ -177,6 +181,7 @@ impl Player {
         // A new stream starts at 1x; re-apply the chosen speed once it has
         // actually started (retried by `sync_speed`).
         self.applied_speed.set(1.0);
+        self.seek_target.set(None);
         Ok(())
     }
 
@@ -223,11 +228,12 @@ impl Player {
         self.volume.get()
     }
 
-    /// Playback speed, where 1.0 is normal. Kept here so it survives track
-    /// changes; the stream itself is retimed in place.
+    /// Chooses the playback speed, where 1.0 is normal. Only stores it:
+    /// [`sync_speed`](Self::sync_speed) applies it, and callers only do that
+    /// when the stream is a local file (retiming a network stream is
+    /// unreliable).
     pub fn set_speed(&self, speed: f64) {
         self.speed.set(speed.clamp(0.25, 4.0));
-        self.apply_speed();
     }
 
     pub fn speed(&self) -> f64 {
@@ -260,12 +266,22 @@ impl Player {
         if position < SPEED_SEEK_SETTLE {
             return;
         }
+        // Likewise right after a plain seek: wait until the position has
+        // moved past the target, proving the new segment is running.
+        if let Some(target) = self.seek_target.get() {
+            if position <= target {
+                return;
+            }
+            self.seek_target.set(None);
+        }
+        // NONE for the stop type, like `seek_simple`: FLAC and MPEG parsers
+        // reject an END stop with a NONE position.
         let sought = self.pipeline.seek(
             wanted,
             gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
             gst::SeekType::Set,
             position,
-            gst::SeekType::End,
+            gst::SeekType::None,
             gst::ClockTime::NONE,
         );
         if sought.is_ok() {
@@ -307,16 +323,21 @@ impl Player {
         // Seek at the normal rate: a rate-carrying seek flushes the stream and
         // is the operation that can stall HTTP sources. `sync_speed` re-applies
         // the chosen speed afterwards through a rate seek.
+        //
+        // The stop type must be NONE, like `seek_simple`: an END stop with a
+        // NONE position is rejected by the FLAC and MPEG parsers.
         let sought = self.pipeline.seek(
             1.0,
             gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
             gst::SeekType::Set,
             gst::ClockTime::from_seconds(seconds),
-            gst::SeekType::End,
+            gst::SeekType::None,
             gst::ClockTime::NONE,
         );
         if sought.is_ok() {
             self.applied_speed.set(1.0);
+            self.seek_target
+                .set(Some(gst::ClockTime::from_seconds(seconds)));
         }
         sought.is_ok()
     }

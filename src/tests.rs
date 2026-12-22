@@ -1279,57 +1279,6 @@ fn volume_save_throttle_survives_a_fired_timeout() {
 }
 
 #[test]
-fn speed_change_over_http_keeps_the_position_advancing() {
-    let _audio = audio_test_guard();
-    let _ = gstreamer::init();
-    let server = MockServer::start(mock_handler);
-    let player = Rc::new(Player::new().expect("create player"));
-    let client = Client::new(&server.base_url(), Some(TEST_TOKEN), Some("user-1")).unwrap();
-    player
-        .play(&client.stream_url("track-long"), client.authorization_header())
-        .expect("start playback");
-
-    let main_loop = glib::MainLoop::new(None, false);
-    let loop_for_timeout = main_loop.clone();
-    let player_for_timeout = player.clone();
-    let changed_at = Rc::new(Cell::new(None::<Instant>));
-    let position_at_change = Rc::new(Cell::new(0u64));
-    let changed_for_timeout = changed_at.clone();
-    let position_for_timeout = position_at_change.clone();
-    let started = Instant::now();
-    glib::timeout_add_local(Duration::from_millis(50), move || {
-        let position = player_for_timeout.position_ticks().unwrap_or(0);
-        if changed_for_timeout.get().is_none() && position >= 10_000_000 {
-            player_for_timeout.set_speed(1.5);
-            position_for_timeout.set(position);
-            changed_for_timeout.set(Some(Instant::now()));
-        }
-        if let Some(at) = changed_for_timeout.get() {
-            if at.elapsed() > Duration::from_millis(600) {
-                loop_for_timeout.quit();
-                return glib::ControlFlow::Break;
-            }
-        }
-        if started.elapsed() > Duration::from_secs(10) {
-            loop_for_timeout.quit();
-            return glib::ControlFlow::Break;
-        }
-        glib::ControlFlow::Continue
-    });
-
-    main_loop.run();
-    let end = player.position_ticks().unwrap_or(0);
-    let began = position_at_change.get();
-    player.stop();
-
-    assert!(changed_at.get().is_some(), "speed should have been changed");
-    assert!(
-        end >= began + 7_500_000,
-        "position should advance at 1.5x over HTTP (was {began} ticks, now {end} ticks)"
-    );
-}
-
-#[test]
 fn speed_shortens_time_to_eos() {
     let _audio = audio_test_guard();
     let _ = gstreamer::init();
@@ -1365,6 +1314,7 @@ fn speed_shortens_time_to_eos() {
         let position = player_for_timeout.position_ticks().unwrap_or(0);
         if !sped_for_timeout.get() && position >= 10_000_000 {
             player_for_timeout.set_speed(2.0);
+            player_for_timeout.sync_speed();
             sped_for_timeout.set(true);
         }
         glib::ControlFlow::Continue
@@ -1378,5 +1328,282 @@ fn speed_shortens_time_to_eos() {
     assert!(
         elapsed < Duration::from_secs(6),
         "2x should finish the 8s file in about 4.5s, took {elapsed:?}"
+    );
+}
+
+#[test]
+fn seeking_moves_the_position() {
+    let _audio = audio_test_guard();
+    let _ = gstreamer::init();
+    let wav = std::env::temp_dir().join(format!("jellygala-seek-{}.wav", std::process::id()));
+    std::fs::write(&wav, make_wav(8.0)).unwrap();
+    let uri = format!("file://{}", wav.display());
+    let player = Rc::new(Player::new().expect("create player"));
+    player.play(&uri, "").expect("start playback");
+
+    let main_loop = glib::MainLoop::new(None, false);
+    let loop_for_timeout = main_loop.clone();
+    let player_for_timeout = player.clone();
+    let sought = Rc::new(Cell::new(false));
+    let sought_for_timeout = sought.clone();
+    let started = Instant::now();
+    glib::timeout_add_local(Duration::from_millis(50), move || {
+        let position = player_for_timeout.position_ticks().unwrap_or(0);
+        if !sought_for_timeout.get() && position >= 10_000_000 {
+            sought_for_timeout.set(true);
+            assert!(player_for_timeout.seek(5), "seek should be accepted");
+        }
+        if sought_for_timeout.get() && position >= 45_000_000 {
+            loop_for_timeout.quit();
+            return glib::ControlFlow::Break;
+        }
+        if started.elapsed() > Duration::from_secs(5) {
+            loop_for_timeout.quit();
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+    main_loop.run();
+    let position = player.position_ticks().unwrap_or(0) / 10_000_000;
+    player.stop();
+    let _ = std::fs::remove_file(&wav);
+    assert!(position >= 4, "seeking to 5s should move the position, got {position}s");
+}
+
+#[test]
+fn controller_speed_uses_the_cached_file() {
+    let _audio = audio_test_guard();
+    let _ = gstreamer::init();
+    let server = MockServer::start(mock_handler);
+    let session = Session {
+        server_url: server.base_url(),
+        access_token: TEST_TOKEN.to_string(),
+        user_id: "user-1".to_string(),
+        server_id: "srv-1".to_string(),
+        username: "alice".to_string(),
+    };
+    let tracks = vec![api::Track {
+        id: "track-long".to_string(),
+        name: "Long Song".to_string(),
+        index_number: Some(1),
+        run_time_ticks: Some(8_000_000_000),
+        album: Some("Test Album".to_string()),
+        album_id: Some("album-1".to_string()),
+        album_artist: Some("The Testers".to_string()),
+        artists: vec!["The Testers".to_string()],
+        user_data: api::UserData::default(),
+        item_type: Some("Audio".to_string()),
+        playlist_item_id: None,
+    }];
+    let album = AlbumContext {
+        album_id: "album-1".to_string(),
+        album_name: "Test Album".to_string(),
+        artist_name: "The Testers".to_string(),
+    };
+
+    let cache_root = std::env::temp_dir().join(format!(
+        "jellygala-speed-cache-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&cache_root);
+    let cache = crate::audio_cache::AudioCache::with_root(cache_root.clone(), 100_000_000);
+    let cached_path = cache.path_for("track-long");
+
+    let client = Client::from_session(&session).unwrap();
+    let player = Rc::new(Player::new().expect("create player"));
+    let controller = Rc::new(PlaybackController::with_cache(player, client, cache));
+    controller.install();
+    controller.play_album(&album, &tracks, 0);
+
+    // Wait for the background download.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !cached_path.is_file() && Instant::now() < deadline {
+        run_main_loop_for(50);
+    }
+    assert!(cached_path.is_file(), "the track should be cached");
+
+    let main_loop = glib::MainLoop::new(None, false);
+    let loop_for_timeout = main_loop.clone();
+    let controller_for_timeout = controller.clone();
+    let changed_at = Rc::new(Cell::new(None::<Instant>));
+    let sample = Rc::new(Cell::new(0u64));
+    let changed_for_timeout = changed_at.clone();
+    let sample_for_timeout = sample.clone();
+    let started = Instant::now();
+    glib::timeout_add_local(Duration::from_millis(25), move || {
+        // Poll position like the transport bar does.
+        let position = controller_for_timeout.position_ticks().unwrap_or(0);
+        match changed_for_timeout.get() {
+            None => {
+                if position >= 10_000_000 {
+                    controller_for_timeout.set_speed(1.5);
+                    changed_for_timeout.set(Some(Instant::now()));
+                }
+            }
+            Some(at) if at.elapsed() >= Duration::from_millis(500) => {
+                if sample_for_timeout.get() == 0 {
+                    sample_for_timeout.set(position);
+                } else if at.elapsed() >= Duration::from_millis(1100) {
+                    loop_for_timeout.quit();
+                    return glib::ControlFlow::Break;
+                }
+            }
+            Some(_) => {}
+        }
+        if started.elapsed() > Duration::from_secs(10) {
+            loop_for_timeout.quit();
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+    main_loop.run();
+    let end = controller.position_ticks().unwrap_or(0);
+    let began = sample.get();
+    controller.stop();
+    let _ = std::fs::remove_dir_all(&cache_root);
+
+    assert!(changed_at.get().is_some(), "speed should have been set");
+    assert!(began > 0, "position should be readable after the switch");
+    assert!(
+        end >= began + 7_500_000,
+        "speed should apply on the cached file (was {began} ticks, now {end} ticks)"
+    );
+}
+
+#[test]
+fn seeking_over_http_moves_the_position() {
+    let _audio = audio_test_guard();
+    let _ = gstreamer::init();
+    let server = MockServer::start(mock_handler);
+    let player = Rc::new(Player::new().expect("create player"));
+    let client = Client::new(&server.base_url(), Some(TEST_TOKEN), Some("user-1")).unwrap();
+    player
+        .play(&client.stream_url("track-long"), client.authorization_header())
+        .expect("start playback");
+
+    let main_loop = glib::MainLoop::new(None, false);
+    let loop_for_timeout = main_loop.clone();
+    let player_for_timeout = player.clone();
+    let sought = Rc::new(Cell::new(false));
+    let sought_for_timeout = sought.clone();
+    let started = Instant::now();
+    glib::timeout_add_local(Duration::from_millis(50), move || {
+        let position = player_for_timeout.position_ticks().unwrap_or(0);
+        if !sought_for_timeout.get() && position >= 10_000_000 {
+            sought_for_timeout.set(true);
+            assert!(player_for_timeout.seek(5), "seek should be accepted");
+        }
+        if sought_for_timeout.get() && position >= 45_000_000 {
+            loop_for_timeout.quit();
+            return glib::ControlFlow::Break;
+        }
+        if started.elapsed() > Duration::from_secs(5) {
+            loop_for_timeout.quit();
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+    main_loop.run();
+    let position = player.position_ticks().unwrap_or(0) / 10_000_000;
+    player.stop();
+    assert!(position >= 4, "seeking to 5s over HTTP should move the position, got {position}s");
+}
+
+/// Encodes a test tone as FLAC. Returns false when the encoder is unavailable.
+///
+/// FLAC matters for regression coverage: its parser is strict about seek
+/// parameters in a way wavparse is not.
+fn write_flac(path: &std::path::Path, seconds: u32) -> bool {
+    use gstreamer as gst;
+    use gstreamer::prelude::*;
+
+    let buffers = seconds * 44_100 / 1024;
+    let description = format!(
+        "audiotestsrc num-buffers={buffers} ! audio/x-raw,rate=44100,channels=1 ! flacenc ! filesink location={}",
+        path.display()
+    );
+    let Ok(element) = gst::parse::launch_full(&description, None, gst::ParseFlags::empty()) else {
+        return false;
+    };
+    let Ok(pipeline) = element.downcast::<gst::Pipeline>() else {
+        return false;
+    };
+    if pipeline.set_state(gst::State::Playing).is_err() {
+        return false;
+    }
+    if let Some(bus) = pipeline.bus() {
+        bus.timed_pop_filtered(
+            gst::ClockTime::from_seconds(10),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        );
+    }
+    let _ = pipeline.set_state(gst::State::Null);
+    path.is_file()
+}
+
+#[test]
+fn seeking_and_speeding_a_flac_track() {
+    let _audio = audio_test_guard();
+    let _ = gstreamer::init();
+    let wav = std::env::temp_dir().join(format!("jellygala-flac-{}.flac", std::process::id()));
+    let _ = std::fs::remove_file(&wav);
+    if !write_flac(&wav, 12) {
+        eprintln!("skipping: flacenc is unavailable");
+        return;
+    }
+    let uri = format!("file://{}", wav.display());
+    let player = Rc::new(Player::new().expect("create player"));
+    player.play(&uri, "").expect("start playback");
+
+    let main_loop = glib::MainLoop::new(None, false);
+    let loop_for_timeout = main_loop.clone();
+    let player_for_timeout = player.clone();
+    // 0: waiting for playback, 1: seek issued, 2: speed set, 3: measuring.
+    let phase = Rc::new(Cell::new(0u8));
+    let began = Rc::new(Cell::new(0u64));
+    let sped_at = Rc::new(Cell::new(None::<Instant>));
+    let phase_for_timeout = phase.clone();
+    let began_for_timeout = began.clone();
+    let sped_for_timeout = sped_at.clone();
+    let started = Instant::now();
+    glib::timeout_add_local(Duration::from_millis(50), move || {
+        player_for_timeout.sync_speed();
+        let position = player_for_timeout.position_ticks().unwrap_or(0);
+        match phase_for_timeout.get() {
+            0 if position >= 10_000_000 => {
+                assert!(player_for_timeout.seek(5), "FLAC seek should be accepted");
+                phase_for_timeout.set(1);
+            }
+            1 if position >= 40_000_000 => {
+                player_for_timeout.set_speed(2.0);
+                sped_for_timeout.set(Some(Instant::now()));
+                phase_for_timeout.set(2);
+            }
+            2 => {
+                began_for_timeout.set(position);
+                phase_for_timeout.set(3);
+            }
+            3 if sped_for_timeout.get().unwrap().elapsed() > Duration::from_millis(800) => {
+                loop_for_timeout.quit();
+                return glib::ControlFlow::Break;
+            }
+            _ => {}
+        }
+        if started.elapsed() > Duration::from_secs(10) {
+            loop_for_timeout.quit();
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+    main_loop.run();
+    let end = player.position_ticks().unwrap_or(0);
+    let began = began.get();
+    player.stop();
+    let _ = std::fs::remove_file(&wav);
+
+    assert_eq!(phase.get(), 3, "FLAC playback should reach the measuring phase");
+    assert!(
+        end >= began + 7_500_000,
+        "FLAC should play at 2x (was {began} ticks, now {end} ticks)"
     );
 }

@@ -6,7 +6,9 @@
 //! CSS (`color`), so every style GTK can express stays in the stylesheet; the
 //! drawing itself is static and repaints only when the value changes.
 
+use std::cell::Cell;
 use std::f64::consts::TAU;
+use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{cairo, gdk, Align, DrawingArea, Overlay, Scale};
@@ -19,8 +21,28 @@ pub enum SigilKind {
     Volume,
 }
 
+/// The overlay drawn above a scale, with a handle to its loaded indicator.
+#[derive(Clone)]
+pub struct SigilRail {
+    pub widget: Overlay,
+    buffered: Rc<Cell<f64>>,
+    canvas: DrawingArea,
+}
+
+impl SigilRail {
+    /// How much of the stream is locally available (0.0-1.0), drawn as a dim
+    /// portion of the rail behind the played fill.
+    pub fn set_buffered(&self, fraction: f64) {
+        let fraction = fraction.clamp(0.0, 1.0);
+        if (self.buffered.get() - fraction).abs() > 0.001 {
+            self.buffered.set(fraction);
+            self.canvas.queue_draw();
+        }
+    }
+}
+
 /// Wraps `scale` in an overlay that draws the sigil treatment.
-pub fn wrap(scale: &Scale, kind: SigilKind) -> Overlay {
+pub fn wrap(scale: &Scale, kind: SigilKind) -> SigilRail {
     scale.add_css_class("jg-sigil-scale");
     scale.set_hexpand(true);
 
@@ -62,16 +84,22 @@ pub fn wrap(scale: &Scale, kind: SigilKind) -> Overlay {
         });
     }
 
+    let buffered = Rc::new(Cell::new(0.0));
     {
         let weak_scale = scale.downgrade();
+        let buffered = buffered.clone();
         canvas.set_draw_func(move |area, cr, width, height| {
             if let Some(scale) = weak_scale.upgrade() {
-                draw(area, cr, width, height, &scale, kind);
+                draw(area, cr, width, height, &scale, kind, buffered.get());
             }
         });
     }
 
-    overlay
+    SigilRail {
+        widget: overlay,
+        buffered,
+        canvas,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -173,6 +201,7 @@ fn draw(
     height: i32,
     scale: &Scale,
     kind: SigilKind,
+    buffered: f64,
 ) {
     let w = f64::from(width);
     let h = f64::from(height);
@@ -232,6 +261,19 @@ fn draw(
     set_color(cr, rim);
     cr.set_line_width(1.0);
     cr.stroke().ok();
+
+    // Locally available (cached or downloading) portion, behind the fill.
+    let buffered_w = (x1 - x0) * buffered.clamp(0.0, 1.0);
+    if buffered_w > 0.5 {
+        rounded_rect(cr, x0, trough_y, buffered_w, track_h, track_h / 2.0);
+        let loaded = if light {
+            accent.darken(0.12).with_alpha(0.30 * dim)
+        } else {
+            accent.darken(0.32).with_alpha(0.40 * dim)
+        };
+        set_color(cr, loaded);
+        cr.fill().ok();
+    }
 
     // Filled portion up to the thumb.
     let fill_w = tx - x0;

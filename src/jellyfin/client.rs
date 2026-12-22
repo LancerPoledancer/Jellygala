@@ -117,8 +117,14 @@ impl Client {
     }
 
     /// Downloads a track's direct stream to `destination`, creating its
-    /// parent directory. Used to fill the local playback cache.
-    pub async fn download_stream(&self, item_id: &str, destination: &std::path::Path) -> Result<()> {
+    /// parent directory. Used to fill the local playback cache. `progress`
+    /// tracks the transferred bytes for the seek rail's loaded indicator.
+    pub async fn download_stream(
+        &self,
+        item_id: &str,
+        destination: &std::path::Path,
+        progress: &crate::audio_cache::DownloadProgress,
+    ) -> Result<()> {
         use tokio::io::AsyncWriteExt;
 
         if let Some(parent) = destination.parent() {
@@ -143,6 +149,9 @@ impl Client {
                 status.as_u16()
             ));
         }
+        if let Some(total) = response.content_length() {
+            progress.set_total(total);
+        }
 
         let mut file = tokio::fs::File::create(destination)
             .await
@@ -155,6 +164,7 @@ impl Client {
             file.write_all(&chunk)
                 .await
                 .with_context(|| format!("writing {}", destination.display()))?;
+            progress.add(chunk.len() as u64);
         }
         file.flush()
             .await
