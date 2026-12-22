@@ -673,6 +673,12 @@ button.jg-nav-btn.active {
   color: rgba(201, 164, 92, 0.72);
 }
 
+/* Text glyph: match the 15px symbolic icon box so rows line up. */
+.jg-nav-heart {
+  font-size: 15px;
+  min-width: 15px;
+}
+
 button.jg-nav-btn:hover .jg-nav-icon,
 button.jg-nav-btn.active .jg-nav-icon {
   color: var(--jg-accent-strong);

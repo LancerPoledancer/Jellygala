@@ -93,8 +93,13 @@ impl Sidebar {
         buttons.push((Section::RecentlyPlayed, recent.clone()));
         list.append(&recent);
 
-        let liked_songs =
-            Self::nav_button("starred-symbolic", "Liked Songs", nav, Route::LikedSongs);
+        // Text glyph rather than a themed icon: the Adwaita heart is a
+        // full-colour red and cannot be tinted, while "♥" follows the CSS
+        // colour like the hearts on track rows.
+        let heart = Label::builder().label("♥").xalign(0.5).build();
+        heart.add_css_class("jg-nav-icon");
+        heart.add_css_class("jg-nav-heart");
+        let liked_songs = Self::nav_button_with(&heart, "Liked Songs", nav, Route::LikedSongs);
         buttons.push((Section::LikedSongs, liked_songs.clone()));
         list.append(&liked_songs);
 
@@ -121,20 +126,29 @@ impl Sidebar {
     }
 
     fn nav_button(icon_name: &str, label: &str, nav: &Rc<Navigator>, route: Route) -> Button {
+        let icon = Image::from_icon_name(icon_name);
+        icon.add_css_class("jg-nav-icon");
+        Self::nav_button_with(&icon, label, nav, route)
+    }
+
+    fn nav_button_with(
+        icon: &impl IsA<gtk4::Widget>,
+        label: &str,
+        nav: &Rc<Navigator>,
+        route: Route,
+    ) -> Button {
         let button = Button::new();
         button.add_css_class("jg-nav-btn");
         button.set_halign(gtk4::Align::Fill);
 
         let body = GtkBox::new(Orientation::Horizontal, 9);
-        let icon = Image::from_icon_name(icon_name);
-        icon.add_css_class("jg-nav-icon");
         let text = Label::builder()
             .label(label)
             .xalign(0.0)
             .hexpand(true)
             .build();
         text.add_css_class("jg-nav-label");
-        body.append(&icon);
+        body.append(icon);
         body.append(&text);
         button.set_child(Some(&body));
 
