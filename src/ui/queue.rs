@@ -26,6 +26,16 @@ pub struct QueuePanel {
     art: ArtCache,
 }
 
+/// Queue size caption. Counts stay numeric up to three digits; beyond that
+/// the exact number gets unwieldy, so it collapses to an infinity mark.
+fn queue_label(len: usize) -> String {
+    if len > 999 {
+        "∞ In Queue".to_string()
+    } else {
+        format!("{len} In Queue")
+    }
+}
+
 impl QueuePanel {
     pub fn new(
         controller: Rc<PlaybackController>,
@@ -159,7 +169,7 @@ impl QueuePanel {
 
     fn rebuild(&self, snapshot: &PlaybackSnapshot, controller: &Rc<PlaybackController>) {
         self.heading_count
-            .set_label(&format!("{} In Queue", snapshot.items.len()));
+            .set_label(&queue_label(snapshot.items.len()));
 
         let signature = (
             snapshot
@@ -280,5 +290,18 @@ impl QueuePanel {
         }
 
         row
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::queue_label;
+
+    #[test]
+    fn queue_label_switches_to_infinity_past_three_digits() {
+        assert_eq!(queue_label(0), "0 In Queue");
+        assert_eq!(queue_label(42), "42 In Queue");
+        assert_eq!(queue_label(999), "999 In Queue");
+        assert_eq!(queue_label(1000), "∞ In Queue");
     }
 }
