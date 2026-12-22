@@ -544,6 +544,15 @@ button.jg-transport-cover-btn {
   min-height: 0;
 }
 
+/* The speed button carries a text label instead of an icon. */
+button.jg-speed-btn {
+  min-width: 48px;
+  font-family: var(--jg-font-label);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
 .jg-transport-time {
   font-family: var(--jg-font-label);
   font-size: 10px;

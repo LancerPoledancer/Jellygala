@@ -1,4 +1,5 @@
 mod assets;
+mod audio_cache;
 mod config;
 mod jellyfin;
 mod playback_controller;

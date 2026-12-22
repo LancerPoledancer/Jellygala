@@ -5,12 +5,14 @@
 //! panel, and row highlights can all refresh from [`PlaybackSnapshot`].
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::path::Path;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 
+use crate::audio_cache::AudioCache;
 use crate::jellyfin::api::{self, Track};
 use crate::jellyfin::client::Client;
 use crate::player::{Player, PlayerEvent};
@@ -72,6 +74,7 @@ pub struct PlaybackSnapshot {
     pub shuffle: bool,
     pub repeat: RepeatMode,
     pub volume: f64,
+    pub speed: f64,
 }
 
 impl PlaybackSnapshot {
@@ -137,6 +140,13 @@ fn volume_level(volume: f64) -> i32 {
     (volume.clamp(0.0, 1.0) * 100.0).round() as i32
 }
 
+/// `file://` URI for a local path, escaping spaces and special characters.
+fn file_uri(path: &Path) -> String {
+    glib::filename_to_uri(path, None)
+        .map(|uri| uri.to_string())
+        .unwrap_or_else(|_| format!("file://{}", path.display()))
+}
+
 fn new_play_session_id() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let count = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -150,6 +160,14 @@ fn new_play_session_id() -> String {
 pub struct PlaybackController {
     player: Rc<Player>,
     client: Client,
+    cache: AudioCache,
+    self_weak: RefCell<Weak<PlaybackController>>,
+    /// Incremented for every track start; stale download callbacks are dropped.
+    cache_generation: Cell<u64>,
+    /// Whether the current stream is playing from the local cache.
+    playing_cached: Cell<bool>,
+    /// Position to restore after switching to the cached file.
+    pending_resume: Cell<Option<u64>>,
     queue: RefCell<Queue>,
     loaded: Cell<bool>,
     reporter: PlaybackReporter,
@@ -173,10 +191,21 @@ impl Drop for PlaybackController {
 
 impl PlaybackController {
     pub fn new(player: Rc<Player>, client: Client) -> Self {
+        Self::with_cache(player, client, AudioCache::new())
+    }
+
+    /// Like [`new`](Self::new) with an explicit cache (tests use a temporary
+    /// directory instead of the user's cache).
+    pub fn with_cache(player: Rc<Player>, client: Client, cache: AudioCache) -> Self {
         let reporter = PlaybackReporter::new(client.clone());
         Self {
             player,
             client,
+            cache,
+            self_weak: RefCell::new(Weak::new()),
+            cache_generation: Cell::new(0),
+            playing_cached: Cell::new(false),
+            pending_resume: Cell::new(None),
             queue: RefCell::new(Queue::new()),
             loaded: Cell::new(false),
             reporter,
@@ -191,6 +220,7 @@ impl PlaybackController {
     /// Hooks the controller into the player's bus events. Call once after the
     /// controller is inside an `Rc`.
     pub fn install(self: &Rc<Self>) {
+        *self.self_weak.borrow_mut() = Rc::downgrade(self);
         let weak = Rc::downgrade(self);
         self.player.set_event_handler(move |event| {
             if let Some(controller) = weak.upgrade() {
@@ -272,12 +302,124 @@ impl PlaybackController {
     fn start_item(&self, item: &QueueItem) -> Result<()> {
         // Finish the previous report before the player resets its position.
         self.report_stopped(None, false);
-        let uri = self.client.stream_url(&item.track.track_id);
+        let track_id = item.track.track_id.clone();
+        let cached = self.cache.get(&track_id);
+        let uri = match &cached {
+            Some(path) => file_uri(path),
+            None => self.client.stream_url(&track_id),
+        };
         self.player.play(&uri, self.client.authorization_header())?;
+        self.playing_cached.set(cached.is_some());
+        self.pending_resume.set(None);
         self.loaded.set(true);
         self.report_started(&item.track);
         self.emit_change();
+
+        let generation = self.cache_generation.get().wrapping_add(1);
+        self.cache_generation.set(generation);
+        if cached.is_none() {
+            self.start_cache_download(&track_id, generation);
+        }
         Ok(())
+    }
+
+    /// Downloads the current track in the background so later plays, seeks,
+    /// and speed changes run from a local file.
+    fn start_cache_download(&self, track_id: &str, generation: u64) {
+        let weak = self.self_weak.borrow().clone();
+        if weak.upgrade().is_none() {
+            return;
+        }
+        let client = self.client.clone();
+        let cache = self.cache.clone();
+        let track = track_id.to_string();
+        let track_for_download = track.clone();
+        let part = cache.part_path_for(track_id, generation);
+        crate::ui::spawn_task(
+            async move {
+                client.download_stream(&track_for_download, &part).await?;
+                Ok::<_, anyhow::Error>(part)
+            },
+            move |result| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.finish_cache_download(&track, generation, result);
+                }
+            },
+        );
+    }
+
+    fn finish_cache_download(
+        &self,
+        track_id: &str,
+        generation: u64,
+        result: Result<std::path::PathBuf>,
+    ) {
+        let downloaded = match result {
+            Ok(path) => path,
+            Err(err) => {
+                eprintln!("warning: could not cache `{track_id}`: {err:#}");
+                return;
+            }
+        };
+        let path = match self.cache.insert(track_id, &downloaded) {
+            Ok(path) => path,
+            Err(err) => {
+                eprintln!("warning: could not store `{track_id}` in the cache: {err:#}");
+                return;
+            }
+        };
+        // A newer track may have started while the download ran; the file is
+        // still cached, but it must not disturb the current playback.
+        if generation != self.cache_generation.get() {
+            return;
+        }
+        let current = self
+            .queue
+            .borrow()
+            .current_item()
+            .map(|item| item.track.track_id.clone());
+        if current.as_deref() != Some(track_id) {
+            return;
+        }
+        // If the user asked for a different speed while the track was still
+        // streaming, continue from the cached copy where the rate seek works.
+        if !self.playing_cached.get() && (self.player.speed() - 1.0).abs() > f64::EPSILON {
+            self.switch_to_cached(&path);
+        }
+    }
+
+    /// Restarts the current track from its cached file, keeping the position
+    /// and pause state. The position is restored on the next UI poll.
+    fn switch_to_cached(&self, path: &Path) {
+        let was_playing = self.player.is_playing();
+        let position = self.player.position_secs().unwrap_or(0);
+        if let Err(err) = self
+            .player
+            .play(&file_uri(path), self.client.authorization_header())
+        {
+            eprintln!("warning: could not switch to the cached track: {err:#}");
+            return;
+        }
+        if !was_playing {
+            self.player.pause();
+        }
+        self.playing_cached.set(true);
+        self.pending_resume.set(Some(position));
+    }
+
+    /// Restores the position saved by [`switch_to_cached`] once the new stream
+    /// can be seeked, then lets the chosen speed apply.
+    fn resume_pending(&self) {
+        let Some(target) = self.pending_resume.get() else {
+            return;
+        };
+        if self.player.position_secs().is_none() {
+            return;
+        }
+        if self.player.seek(target) {
+            self.pending_resume.set(None);
+            self.player.sync_speed();
+        }
     }
 
     /// Replaces the queue with the album and starts at `start`.
@@ -442,8 +584,28 @@ impl PlaybackController {
         self.player.volume()
     }
 
+    /// Sets the playback speed (1.0 is normal). It applies to the current
+    /// track and every following one until changed again.
+    pub fn set_speed(&self, speed: f64) {
+        self.player.set_speed(speed);
+        // A rate seek on a streamed track may be refused; if the track is
+        // already cached, continue from the local file instead. Otherwise the
+        // in-flight download switches over when it completes.
+        if !self.playing_cached.get() && (speed - 1.0).abs() > f64::EPSILON {
+            let cached = self
+                .queue
+                .borrow()
+                .current_item()
+                .and_then(|item| self.cache.get(&item.track.track_id));
+            if let Some(path) = cached {
+                self.switch_to_cached(&path);
+            }
+        }
+        self.emit_change();
+    }
+
     pub fn seek(&self, seconds: u64) {
-        self.player.seek(seconds);
+        let _ = self.player.seek(seconds);
         self.report_progress_with_position(Some(seconds.saturating_mul(10_000_000)));
     }
 
@@ -452,6 +614,10 @@ impl PlaybackController {
     }
 
     pub fn position_secs(&self) -> Option<u64> {
+        self.resume_pending();
+        // A fresh stream starts at 1x; re-apply the chosen speed once the
+        // pipeline can seek. Cheap when nothing changed.
+        self.player.sync_speed();
         self.player.position_secs()
     }
 
@@ -473,6 +639,10 @@ impl PlaybackController {
         self.report_stopped(None, false);
         self.player.stop();
         self.loaded.set(false);
+        self.playing_cached.set(false);
+        self.pending_resume.set(None);
+        self.cache_generation
+            .set(self.cache_generation.get().wrapping_add(1));
         self.queue.borrow_mut().clear();
         self.emit_change();
     }
@@ -593,6 +763,7 @@ impl PlaybackController {
             shuffle: queue.shuffle(),
             repeat: queue.repeat(),
             volume: self.player.volume(),
+            speed: self.player.speed(),
         }
     }
 

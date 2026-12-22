@@ -116,6 +116,52 @@ impl Client {
         format!("{}/audio/{}/stream?static=true", self.base_url, item_id)
     }
 
+    /// Downloads a track's direct stream to `destination`, creating its
+    /// parent directory. Used to fill the local playback cache.
+    pub async fn download_stream(&self, item_id: &str, destination: &std::path::Path) -> Result<()> {
+        use tokio::io::AsyncWriteExt;
+
+        if let Some(parent) = destination.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+        let url = self.stream_url(item_id);
+        let mut response = self
+            .http
+            .get(&url)
+            .send()
+            .await
+            .with_context(|| format!("requesting the stream for {item_id}"))?;
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(Unauthorized.into());
+        }
+        if !status.is_success() {
+            return Err(anyhow!(
+                "streaming {item_id} returned HTTP {}",
+                status.as_u16()
+            ));
+        }
+
+        let mut file = tokio::fs::File::create(destination)
+            .await
+            .with_context(|| format!("creating {}", destination.display()))?;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .with_context(|| format!("reading the stream for {item_id}"))?
+        {
+            file.write_all(&chunk)
+                .await
+                .with_context(|| format!("writing {}", destination.display()))?;
+        }
+        file.flush()
+            .await
+            .with_context(|| format!("writing {}", destination.display()))?;
+        Ok(())
+    }
+
     pub async fn get_json<T: DeserializeOwned>(
         &self,
         path: &str,

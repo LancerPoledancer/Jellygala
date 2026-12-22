@@ -123,18 +123,41 @@ impl MockServer {
                     continue;
                 };
                 let (status, content_type, body) = handler(&request);
+                // Emulate a real media server: honour byte ranges so a
+                // seeking source can reopen the stream mid-file.
+                let range = request
+                    .header("range")
+                    .and_then(parse_byte_range)
+                    .filter(|_| status == 200);
+                let (status, body, content_range) = match range {
+                    Some((start, end)) if start < body.len() => {
+                        let end = end.unwrap_or(body.len() - 1).min(body.len() - 1);
+                        let total = body.len();
+                        (
+                            206,
+                            body[start..=end].to_vec(),
+                            Some(format!("bytes {start}-{end}/{total}")),
+                        )
+                    }
+                    _ => (status, body, None),
+                };
                 requests_thread.lock().unwrap().push(request);
 
                 let reason = match status {
                     200 => "OK",
                     204 => "No Content",
+                    206 => "Partial Content",
                     401 => "Unauthorized",
                     403 => "Forbidden",
                     404 => "Not Found",
                     _ => "Error",
                 };
+                let extra = match &content_range {
+                    Some(range) => format!("Content-Range: {range}\r\nAccept-Ranges: bytes\r\n"),
+                    None => String::new(),
+                };
                 let head = format!(
-                    "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = stream.write_all(head.as_bytes());
@@ -160,6 +183,21 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
+}
+
+/// Parses a `Range: bytes=start-end` header. `end` is `None` for an
+/// open-ended range.
+fn parse_byte_range(value: &str) -> Option<(usize, Option<usize>)> {
+    let spec = value.trim().strip_prefix("bytes=")?;
+    let (start, end) = spec.split_once('-')?;
+    let start: usize = start.trim().parse().ok()?;
+    let end = end.trim();
+    let end = if end.is_empty() {
+        None
+    } else {
+        Some(end.parse().ok()?)
+    };
+    Some((start, end))
 }
 
 fn read_request(stream: &mut TcpStream) -> Option<Request> {
@@ -377,6 +415,9 @@ fn mock_handler(request: &Request) -> (u16, &'static str, Vec<u8>) {
         {
             if !has_token_auth(request, TEST_TOKEN) {
                 return (401, "audio/wav", Vec::new());
+            }
+            if path.contains("track-long") {
+                return (200, "audio/wav", make_wav(8.0));
             }
             (200, "audio/wav", make_wav(1.5))
         }
@@ -792,6 +833,89 @@ fn player_streams_with_auth_header_and_controls() {
     assert!(!player.has_track());
 }
 
+/// Spins the shared main context for a while so GLib callbacks and GStreamer
+/// bus watches can run.
+fn run_main_loop_for(millis: u64) {
+    let main_loop = glib::MainLoop::new(None, false);
+    let quit = main_loop.clone();
+    glib::timeout_add_local_once(Duration::from_millis(millis), move || quit.quit());
+    main_loop.run();
+}
+
+#[test]
+fn controller_caches_a_track_and_replays_it_from_disk() {
+    let _audio = audio_test_guard();
+    let _ = gstreamer::init();
+    let server = MockServer::start(mock_handler);
+    let session = Session {
+        server_url: server.base_url(),
+        access_token: TEST_TOKEN.to_string(),
+        user_id: "user-1".to_string(),
+        server_id: "srv-1".to_string(),
+        username: "alice".to_string(),
+    };
+    let tracks = vec![api::Track {
+        id: "track-1".to_string(),
+        name: "First Song".to_string(),
+        index_number: Some(1),
+        run_time_ticks: Some(1_500_000_000),
+        album: Some("Test Album".to_string()),
+        album_id: Some("album-1".to_string()),
+        album_artist: Some("The Testers".to_string()),
+        artists: vec!["The Testers".to_string()],
+        user_data: api::UserData::default(),
+        item_type: Some("Audio".to_string()),
+        playlist_item_id: None,
+    }];
+    let album = AlbumContext {
+        album_id: "album-1".to_string(),
+        album_name: "Test Album".to_string(),
+        artist_name: "The Testers".to_string(),
+    };
+
+    let cache_root = std::env::temp_dir().join(format!(
+        "jellygala-controller-cache-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&cache_root);
+    let cache = crate::audio_cache::AudioCache::with_root(cache_root.clone(), 10_000_000);
+    let cached_path = cache.path_for("track-1");
+
+    let client = Client::from_session(&session).unwrap();
+    let player = Rc::new(Player::new().expect("create player"));
+    let controller = Rc::new(PlaybackController::with_cache(player, client, cache));
+    controller.install();
+    controller.play_album(&album, &tracks, 0);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !cached_path.is_file() && Instant::now() < deadline {
+        run_main_loop_for(50);
+    }
+    assert!(cached_path.is_file(), "the track should be cached");
+
+    let stream_requests = |server: &MockServer| {
+        server
+            .requests()
+            .iter()
+            .filter(|request| request.path() == "/audio/track-1/stream")
+            .count()
+    };
+    controller.stop();
+    let before = stream_requests(&server);
+
+    controller.play_album(&album, &tracks, 0);
+    run_main_loop_for(400);
+    assert!(controller.has_track(), "the cached track should play");
+    assert_eq!(
+        stream_requests(&server),
+        before,
+        "replaying a cached track must not hit the stream endpoint"
+    );
+    controller.stop();
+
+    let _ = std::fs::remove_dir_all(&cache_root);
+}
+
 #[test]
 fn controller_advances_to_the_next_track_on_eos() {
     let _audio = audio_test_guard();
@@ -1152,4 +1276,107 @@ fn volume_save_throttle_survives_a_fired_timeout() {
     glib::timeout_add_local_once(Duration::from_millis(100), move || quit.quit());
     loop_.run();
     assert_eq!(hits.get(), 2);
+}
+
+#[test]
+fn speed_change_over_http_keeps_the_position_advancing() {
+    let _audio = audio_test_guard();
+    let _ = gstreamer::init();
+    let server = MockServer::start(mock_handler);
+    let player = Rc::new(Player::new().expect("create player"));
+    let client = Client::new(&server.base_url(), Some(TEST_TOKEN), Some("user-1")).unwrap();
+    player
+        .play(&client.stream_url("track-long"), client.authorization_header())
+        .expect("start playback");
+
+    let main_loop = glib::MainLoop::new(None, false);
+    let loop_for_timeout = main_loop.clone();
+    let player_for_timeout = player.clone();
+    let changed_at = Rc::new(Cell::new(None::<Instant>));
+    let position_at_change = Rc::new(Cell::new(0u64));
+    let changed_for_timeout = changed_at.clone();
+    let position_for_timeout = position_at_change.clone();
+    let started = Instant::now();
+    glib::timeout_add_local(Duration::from_millis(50), move || {
+        let position = player_for_timeout.position_ticks().unwrap_or(0);
+        if changed_for_timeout.get().is_none() && position >= 10_000_000 {
+            player_for_timeout.set_speed(1.5);
+            position_for_timeout.set(position);
+            changed_for_timeout.set(Some(Instant::now()));
+        }
+        if let Some(at) = changed_for_timeout.get() {
+            if at.elapsed() > Duration::from_millis(600) {
+                loop_for_timeout.quit();
+                return glib::ControlFlow::Break;
+            }
+        }
+        if started.elapsed() > Duration::from_secs(10) {
+            loop_for_timeout.quit();
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+
+    main_loop.run();
+    let end = player.position_ticks().unwrap_or(0);
+    let began = position_at_change.get();
+    player.stop();
+
+    assert!(changed_at.get().is_some(), "speed should have been changed");
+    assert!(
+        end >= began + 7_500_000,
+        "position should advance at 1.5x over HTTP (was {began} ticks, now {end} ticks)"
+    );
+}
+
+#[test]
+fn speed_shortens_time_to_eos() {
+    let _audio = audio_test_guard();
+    let _ = gstreamer::init();
+    let wav = std::env::temp_dir().join(format!("jellygala-eos-{}.wav", std::process::id()));
+    std::fs::write(&wav, make_wav(8.0)).unwrap();
+    let uri = format!("file://{}", wav.display());
+    let player = Rc::new(Player::new().expect("create player"));
+    let eos_at = Rc::new(Cell::new(None::<Instant>));
+    {
+        let eos_at = eos_at.clone();
+        player.set_event_handler(move |event| {
+            if matches!(event, crate::player::PlayerEvent::Eos) {
+                eos_at.set(Some(Instant::now()));
+            }
+        });
+    }
+    player.play(&uri, "").expect("start playback");
+
+    let main_loop = glib::MainLoop::new(None, false);
+    let loop_for_timeout = main_loop.clone();
+    let player_for_timeout = player.clone();
+    let eos_for_timeout = eos_at.clone();
+    let sped = Rc::new(Cell::new(false));
+    let sped_for_timeout = sped.clone();
+    let started = Instant::now();
+    // A single source: every path must return Break so nothing keeps firing
+    // in the shared default main context after this test.
+    glib::timeout_add_local(Duration::from_millis(50), move || {
+        if eos_for_timeout.get().is_some() || started.elapsed() > Duration::from_secs(12) {
+            loop_for_timeout.quit();
+            return glib::ControlFlow::Break;
+        }
+        let position = player_for_timeout.position_ticks().unwrap_or(0);
+        if !sped_for_timeout.get() && position >= 10_000_000 {
+            player_for_timeout.set_speed(2.0);
+            sped_for_timeout.set(true);
+        }
+        glib::ControlFlow::Continue
+    });
+
+    main_loop.run();
+    let elapsed = started.elapsed();
+    player.stop();
+    let _ = std::fs::remove_file(&wav);
+    assert!(sped.get(), "speed should have been applied");
+    assert!(
+        elapsed < Duration::from_secs(6),
+        "2x should finish the 8s file in about 4.5s, took {elapsed:?}"
+    );
 }

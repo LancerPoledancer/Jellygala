@@ -7,7 +7,8 @@ A music player for [Jellyfin](https://jellyfin.org), built with Rust, GTK4, and 
 - **Login & session** — authenticate against any Jellyfin server; the session is persisted at `~/.config/jellygala/session.toml` with `0600` permissions, so the next launch goes straight to your library.
 - **Browse** — artists → albums → tracks, with album cover art loaded lazily and cached in memory.
 - **Queue** — click a track to queue its whole album; right-click offers *Play next* / *Add to queue*. A slide-over panel lists upcoming tracks with click-to-jump, per-row remove, and clear-upcoming.
-- **Transport** — play/pause, seek slider, elapsed/total time, shuffle, repeat (off / all / one), and a volume slider. Shuffle keeps the current track and restores the saved order when disabled; previous restarts the track after 3 seconds.
+- **Transport** — play/pause, seek slider, elapsed/total time, shuffle, repeat (off / all / one), playback speed (0.5×–2×, pitch-preserved), and a volume slider. Shuffle keeps the current track and restores the saved order when disabled; previous restarts the track after 3 seconds.
+- **Local cache** — tracks are downloaded to `~/.cache/jellygala/audio` in the background, so replays, seeks, and speed changes play from disk instead of the network. Least-recently-used entries are evicted past 2 GiB.
 - **Appearance** — hot-swappable skins: the built-in *Gala Dark* and *Gala Light* skins (Valve *Deadlock*-inspired art-deco noir), and your own under `~/.config/jellygala/skins/<id>/`. Skin changes apply instantly and persist.
 
 ## Requirements
@@ -80,6 +81,7 @@ src/
   playback_controller.rs  — transport state shared between UI and player
   skin.rs                 — skin manager, staging, live reload
   assets.rs               — embedded built-in skins (include_bytes!)
+  audio_cache.rs          — on-disk track cache with LRU eviction
   jellyfin/
     client.rs             — reqwest client, URL normalization, auth headers
     auth.rs               — POST /Users/AuthenticateByName

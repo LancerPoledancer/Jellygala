@@ -13,16 +13,27 @@ pub enum PlayerEvent {
 
 type EventHandler = Rc<RefCell<Option<Box<dyn Fn(PlayerEvent)>>>>;
 
-/// Thin wrapper around a GStreamer `playbin3` element.
+/// How far into a stream playback must be before a rate seek is attempted.
+const SPEED_SEEK_SETTLE: gst::ClockTime = gst::ClockTime::from_seconds(1);
+
+/// GStreamer playback: a `GstPipeline` around a `playbin3` element.
+///
+/// The pipeline wrapper is not cosmetic: instant rate changes (speed control)
+/// are coordinated by `GstPipeline`, which answers the rate-sync requests that
+/// clock-synchronised elements send when retimed. A bare playbin3 bin cannot
+/// do that.
 ///
 /// Must be created and used from the GTK main thread: the bus watch runs on the
 /// default GLib main context.
 pub struct Player {
+    pipeline: gst::Pipeline,
     playbin: gst::Element,
     authorization: Arc<Mutex<String>>,
     playing: Rc<Cell<bool>>,
     has_track: Cell<bool>,
     volume: Cell<f64>,
+    speed: Cell<f64>,
+    applied_speed: Cell<f64>,
     event_handler: EventHandler,
     _bus_guard: gst::bus::BusWatchGuard,
 }
@@ -36,8 +47,23 @@ impl Player {
                 anyhow!("creating playbin3 (are GStreamer plugins installed?): {err}")
             })?;
 
+        let pipeline = gst::Pipeline::new();
+        pipeline
+            .add(&playbin)
+            .map_err(|err| anyhow!("adding playbin3 to the pipeline: {err}"))?;
+
         let authorization: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
         let event_handler: EventHandler = Rc::new(RefCell::new(None));
+
+        // Pitch-preserving speed changes: scaletempo stretches time instead of
+        // resampling, so a faster song does not turn into a chipmunk. It is
+        // optional; without it the rate change still works, just with pitch
+        // shift.
+        if playbin.find_property("audio-filter").is_some() {
+            if let Ok(scaletempo) = gst::ElementFactory::make("scaletempo").build() {
+                playbin.set_property("audio-filter", &scaletempo);
+            }
+        }
 
         // Inject the Jellyfin Authorization header into souphttpsrc once
         // playbin3 creates it. The signal may fire from a streaming thread,
@@ -73,25 +99,25 @@ impl Player {
         }
 
         let playing: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-        let bus = playbin
+        let bus = pipeline
             .bus()
-            .ok_or_else(|| anyhow!("playbin3 has no bus"))?;
+            .ok_or_else(|| anyhow!("the GStreamer pipeline has no bus"))?;
 
         let bus_guard = {
             let playing = playing.clone();
             let event_handler = event_handler.clone();
-            let playbin_for_bus = playbin.clone();
+            let pipeline_for_bus = pipeline.clone();
             bus.add_watch_local(move |_bus, message| {
                 let event = match message.view() {
                     gst::MessageView::Eos(_) => {
                         playing.set(false);
                         // Move back to Ready so pressing Play restarts the track.
-                        let _ = playbin_for_bus.set_state(gst::State::Ready);
+                        let _ = pipeline_for_bus.set_state(gst::State::Ready);
                         Some(PlayerEvent::Eos)
                     }
                     gst::MessageView::Error(err) => {
                         playing.set(false);
-                        let _ = playbin_for_bus.set_state(gst::State::Ready);
+                        let _ = pipeline_for_bus.set_state(gst::State::Ready);
                         let text = match err.debug() {
                             Some(debug) if !debug.is_empty() => {
                                 format!("{} ({debug})", err.error())
@@ -114,11 +140,14 @@ impl Player {
         };
 
         Ok(Self {
+            pipeline,
             playbin,
             authorization,
             playing,
             has_track: Cell::new(false),
             volume: Cell::new(1.0),
+            speed: Cell::new(1.0),
+            applied_speed: Cell::new(1.0),
             event_handler,
             _bus_guard: bus_guard,
         })
@@ -138,26 +167,29 @@ impl Player {
         if let Ok(mut guard) = self.authorization.lock() {
             *guard = authorization.to_string();
         }
-        let _ = self.playbin.set_state(gst::State::Ready);
+        let _ = self.pipeline.set_state(gst::State::Ready);
         self.playbin.set_property("uri", uri);
-        self.playbin
+        self.pipeline
             .set_state(gst::State::Playing)
             .map_err(|err| anyhow!("starting playback: {err:?}"))?;
         self.playing.set(true);
         self.has_track.set(true);
+        // A new stream starts at 1x; re-apply the chosen speed once it has
+        // actually started (retried by `sync_speed`).
+        self.applied_speed.set(1.0);
         Ok(())
     }
 
     pub fn pause(&self) {
         if self.has_track.get() {
-            let _ = self.playbin.set_state(gst::State::Paused);
+            let _ = self.pipeline.set_state(gst::State::Paused);
             self.playing.set(false);
         }
     }
 
     pub fn resume(&self) {
         if self.has_track.get() {
-            let _ = self.playbin.set_state(gst::State::Playing);
+            let _ = self.pipeline.set_state(gst::State::Playing);
             self.playing.set(true);
         }
     }
@@ -165,7 +197,8 @@ impl Player {
     pub fn stop(&self) {
         self.playing.set(false);
         self.has_track.set(false);
-        let _ = self.playbin.set_state(gst::State::Null);
+        self.applied_speed.set(1.0);
+        let _ = self.pipeline.set_state(gst::State::Null);
     }
 
     pub fn is_playing(&self) -> bool {
@@ -190,39 +223,101 @@ impl Player {
         self.volume.get()
     }
 
+    /// Playback speed, where 1.0 is normal. Kept here so it survives track
+    /// changes; the stream itself is retimed in place.
+    pub fn set_speed(&self, speed: f64) {
+        self.speed.set(speed.clamp(0.25, 4.0));
+        self.apply_speed();
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.speed.get()
+    }
+
+    /// Re-applies the speed after a track change or a reset. Safe to call
+    /// repeatedly: it does nothing once the stream runs at the wanted rate.
+    pub fn sync_speed(&self) {
+        self.apply_speed();
+    }
+
+    /// Retimes the running stream without seeking it. `GstPipeline` coordinates
+    /// the clock-synchronised elements, so this works on network streams that
+    /// a flushing rate seek would stall.
+    fn apply_speed(&self) {
+        if !self.has_track.get() {
+            return;
+        }
+        let wanted = self.speed.get();
+        if (self.applied_speed.get() - wanted).abs() < f64::EPSILON {
+            return;
+        }
+        let Some(position) = self.pipeline.query_position::<gst::ClockTime>() else {
+            return;
+        };
+        // A rate seek on a stream that has just started can make the source
+        // report end-of-stream, which looks like the song skipping itself.
+        // Wait until playback is under way; `sync_speed` retries later.
+        if position < SPEED_SEEK_SETTLE {
+            return;
+        }
+        let sought = self.pipeline.seek(
+            wanted,
+            gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
+            gst::SeekType::Set,
+            position,
+            gst::SeekType::End,
+            gst::ClockTime::NONE,
+        );
+        if sought.is_ok() {
+            self.applied_speed.set(wanted);
+        }
+    }
+
     pub fn position_secs(&self) -> Option<u64> {
-        self.playbin
+        self.pipeline
             .query_position::<gst::ClockTime>()
             .map(|time| time.seconds())
     }
 
     /// Playback position in Jellyfin ticks (100 ns units).
     pub fn position_ticks(&self) -> Option<u64> {
-        self.playbin
+        self.pipeline
             .query_position::<gst::ClockTime>()
             .map(|time| time.nseconds() / 100)
     }
 
     pub fn duration_secs(&self) -> Option<u64> {
-        self.playbin
+        self.pipeline
             .query_duration::<gst::ClockTime>()
             .map(|time| time.seconds())
     }
 
     /// Track duration in Jellyfin ticks (100 ns units), when the stream exposes it.
     pub fn duration_ticks(&self) -> Option<u64> {
-        self.playbin
+        self.pipeline
             .query_duration::<gst::ClockTime>()
             .map(|time| time.nseconds() / 100)
     }
 
-    pub fn seek(&self, seconds: u64) {
+    /// Seeks to `seconds`. Returns whether the seek was accepted.
+    pub fn seek(&self, seconds: u64) -> bool {
         if !self.has_track.get() {
-            return;
+            return false;
         }
-        let _ = self.playbin.seek_simple(
+        // Seek at the normal rate: a rate-carrying seek flushes the stream and
+        // is the operation that can stall HTTP sources. `sync_speed` re-applies
+        // the chosen speed afterwards through a rate seek.
+        let sought = self.pipeline.seek(
+            1.0,
             gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
+            gst::SeekType::Set,
             gst::ClockTime::from_seconds(seconds),
+            gst::SeekType::End,
+            gst::ClockTime::NONE,
         );
+        if sought.is_ok() {
+            self.applied_speed.set(1.0);
+        }
+        sought.is_ok()
     }
 }

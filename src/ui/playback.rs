@@ -3,7 +3,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gtk4::prelude::*;
-use gtk4::{Align, Box as GtkBox, Button, Image, Label, Orientation, Scale};
+use gtk4::{
+    Align, Box as GtkBox, Button, CheckButton, Image, Label, Orientation, Popover, Scale,
+};
 
 use crate::config;
 use crate::jellyfin::client::Client;
@@ -14,6 +16,9 @@ use crate::ui::sigil_slider::{self, SigilKind};
 use crate::ui::SnapshotBus;
 
 const ART_SIZE: u32 = 96;
+
+/// Speeds offered by the transport menu.
+const SPEEDS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
 /// Two-row transport console at the bottom of the browse view.
 pub struct PlaybackBar {
@@ -30,6 +35,7 @@ struct PlaybackBarView {
     cover: glib::WeakRef<Image>,
     shuffle: glib::WeakRef<Button>,
     repeat: glib::WeakRef<Button>,
+    speed: glib::WeakRef<Button>,
     volume: glib::WeakRef<Scale>,
     mute: glib::WeakRef<Button>,
     client: Client,
@@ -101,6 +107,42 @@ impl PlaybackBar {
         let next = icon_button("media-skip-forward-symbolic", "Next");
         let repeat = icon_button("media-playlist-repeat-symbolic", "Repeat: off");
 
+        // Speed menu: the button shows the current speed, the popover offers
+        // the presets as a radio group.
+        let speed = Button::with_label(&format_speed(1.0));
+        speed.add_css_class("jg-icon-btn");
+        speed.add_css_class("jg-speed-btn");
+        speed.set_valign(Align::Center);
+        speed.set_tooltip_text(Some("Playback speed"));
+        let speed_popover = Popover::new();
+        speed_popover.add_css_class("jg-menu");
+        speed_popover.set_has_arrow(false);
+        let speed_menu = GtkBox::new(Orientation::Vertical, 2);
+        let speed_heading = Label::builder().label("Speed").xalign(0.0).build();
+        speed_heading.add_css_class("jg-menu-heading");
+        speed_menu.append(&speed_heading);
+        let mut speed_group: Option<CheckButton> = None;
+        for value in SPEEDS {
+            let check = CheckButton::with_label(&format_speed(value));
+            check.add_css_class("jg-menu-check");
+            if let Some(first) = &speed_group {
+                check.set_group(Some(first));
+            } else {
+                speed_group = Some(check.clone());
+            }
+            check.set_active((value - 1.0).abs() < f64::EPSILON);
+            let controller = controller.clone();
+            check.connect_toggled(move |check| {
+                if check.is_active() {
+                    controller.set_speed(value);
+                }
+            });
+            speed_menu.append(&check);
+        }
+        speed_popover.set_child(Some(&speed_menu));
+        speed_popover.set_parent(&speed);
+        speed.connect_clicked(move |_| speed_popover.popup());
+
         let mute = icon_button("audio-volume-high-symbolic", "Mute");
         let volume = Scale::with_range(Orientation::Horizontal, 0.0, 1.0, 0.01);
         volume.set_draw_value(false);
@@ -135,6 +177,7 @@ impl PlaybackBar {
         row1.append(&repeat);
         row1.append(&mute);
         row1.append(&volume_rail);
+        row1.append(&speed);
         row1.append(&turntable_button);
         row1.append(&queue_box);
 
@@ -255,6 +298,7 @@ impl PlaybackBar {
             cover: cover.downgrade(),
             shuffle: shuffle.downgrade(),
             repeat: repeat.downgrade(),
+            speed: speed.downgrade(),
             volume: volume.downgrade(),
             mute: mute.downgrade(),
             client,
@@ -342,6 +386,7 @@ impl PlaybackBarView {
             Some(cover),
             Some(shuffle),
             Some(repeat),
+            Some(speed),
             Some(volume),
             Some(mute),
         ) = (
@@ -350,6 +395,7 @@ impl PlaybackBarView {
             self.cover.upgrade(),
             self.shuffle.upgrade(),
             self.repeat.upgrade(),
+            self.speed.upgrade(),
             self.volume.upgrade(),
             self.mute.upgrade(),
         )
@@ -408,6 +454,20 @@ impl PlaybackBarView {
             repeat.remove_css_class("active");
         }
         repeat.set_tooltip_text(Some(snapshot.repeat.label()));
+
+        let speed_label = format_speed(snapshot.speed);
+        if speed.label().as_deref() != Some(speed_label.as_str()) {
+            speed.set_label(&speed_label);
+        }
+        if (snapshot.speed - 1.0).abs() > f64::EPSILON {
+            speed.add_css_class("active");
+        } else {
+            speed.remove_css_class("active");
+        }
+        speed.set_tooltip_text(Some(&format!(
+            "Playback speed: {}",
+            format_speed(snapshot.speed)
+        )));
 
         if (volume.value() - snapshot.volume).abs() > 0.002 {
             self.updating_volume.set(true);
@@ -476,5 +536,28 @@ fn format_time(seconds: u64) -> String {
         format!("{hours}:{minutes:02}:{secs:02}")
     } else {
         format!("{minutes}:{secs:02}")
+    }
+}
+
+/// Compact speed label: `1×`, `0.75×`, `1.5×`.
+fn format_speed(speed: f64) -> String {
+    if speed.fract().abs() < f64::EPSILON {
+        format!("{}×", speed as i64)
+    } else {
+        format!("{speed}×")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_speed;
+
+    #[test]
+    fn speed_labels_are_compact() {
+        assert_eq!(format_speed(1.0), "1×");
+        assert_eq!(format_speed(2.0), "2×");
+        assert_eq!(format_speed(0.5), "0.5×");
+        assert_eq!(format_speed(0.75), "0.75×");
+        assert_eq!(format_speed(1.25), "1.25×");
     }
 }
