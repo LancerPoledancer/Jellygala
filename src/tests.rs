@@ -626,8 +626,7 @@ fn favorites_recent_search_playlists_and_toggles() {
     assert_eq!(playlists[0].name, "Road Trip");
     assert_eq!(playlists[0].child_count, Some(2));
 
-    let items =
-        block_on(api::get_playlist_items(&client, "playlist-1")).expect("playlist items");
+    let items = block_on(api::get_playlist_items(&client, "playlist-1")).expect("playlist items");
     assert_eq!(items.len(), 1, "non-audio playlist entries are ignored");
     assert_eq!(items[0].id, "track-1");
 
@@ -651,18 +650,26 @@ fn favorites_recent_search_playlists_and_toggles() {
                 && request.query("Filters").as_deref() == Some("IsFavorite")
         })
         .expect("favorite albums request");
-    assert_eq!(favorite_albums_request.query("Recursive").as_deref(), Some("true"));
-    assert_eq!(favorite_albums_request.query("UserId").as_deref(), Some("user-1"));
+    assert_eq!(
+        favorite_albums_request.query("Recursive").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        favorite_albums_request.query("UserId").as_deref(),
+        Some("user-1")
+    );
 
     let recent_request = requests
         .iter()
         .find(|request| {
-            request.path() == "/Items"
-                && request.query("SortBy").as_deref() == Some("DatePlayed")
+            request.path() == "/Items" && request.query("SortBy").as_deref() == Some("DatePlayed")
         })
         .expect("recent tracks request");
     assert_eq!(recent_request.query("Filters").as_deref(), Some("IsPlayed"));
-    assert_eq!(recent_request.query("SortOrder").as_deref(), Some("Descending"));
+    assert_eq!(
+        recent_request.query("SortOrder").as_deref(),
+        Some("Descending")
+    );
     assert_eq!(recent_request.query("Limit").as_deref(), Some("25"));
 
     let playlist_request = requests
@@ -873,10 +880,8 @@ fn controller_caches_a_track_and_replays_it_from_disk() {
         artist_name: "The Testers".to_string(),
     };
 
-    let cache_root = std::env::temp_dir().join(format!(
-        "jellygala-controller-cache-{}",
-        std::process::id()
-    ));
+    let cache_root =
+        std::env::temp_dir().join(format!("jellygala-controller-cache-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&cache_root);
     let cache = crate::audio_cache::AudioCache::with_root(cache_root.clone(), 10_000_000);
     let cached_path = cache.path_for("track-1");
@@ -1367,7 +1372,10 @@ fn seeking_moves_the_position() {
     let position = player.position_ticks().unwrap_or(0) / 10_000_000;
     player.stop();
     let _ = std::fs::remove_file(&wav);
-    assert!(position >= 4, "seeking to 5s should move the position, got {position}s");
+    assert!(
+        position >= 4,
+        "seeking to 5s should move the position, got {position}s"
+    );
 }
 
 #[test]
@@ -1401,10 +1409,8 @@ fn controller_speed_uses_the_cached_file() {
         artist_name: "The Testers".to_string(),
     };
 
-    let cache_root = std::env::temp_dir().join(format!(
-        "jellygala-speed-cache-{}",
-        std::process::id()
-    ));
+    let cache_root =
+        std::env::temp_dir().join(format!("jellygala-speed-cache-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&cache_root);
     let cache = crate::audio_cache::AudioCache::with_root(cache_root.clone(), 100_000_000);
     let cached_path = cache.path_for("track-long");
@@ -1478,7 +1484,10 @@ fn seeking_over_http_moves_the_position() {
     let player = Rc::new(Player::new().expect("create player"));
     let client = Client::new(&server.base_url(), Some(TEST_TOKEN), Some("user-1")).unwrap();
     player
-        .play(&client.stream_url("track-long"), client.authorization_header())
+        .play(
+            &client.stream_url("track-long"),
+            client.authorization_header(),
+        )
         .expect("start playback");
 
     let main_loop = glib::MainLoop::new(None, false);
@@ -1506,7 +1515,10 @@ fn seeking_over_http_moves_the_position() {
     main_loop.run();
     let position = player.position_ticks().unwrap_or(0) / 10_000_000;
     player.stop();
-    assert!(position >= 4, "seeking to 5s over HTTP should move the position, got {position}s");
+    assert!(
+        position >= 4,
+        "seeking to 5s over HTTP should move the position, got {position}s"
+    );
 }
 
 /// Encodes a test tone as FLAC. Returns false when the encoder is unavailable.
@@ -1601,7 +1613,11 @@ fn seeking_and_speeding_a_flac_track() {
     player.stop();
     let _ = std::fs::remove_file(&wav);
 
-    assert_eq!(phase.get(), 3, "FLAC playback should reach the measuring phase");
+    assert_eq!(
+        phase.get(),
+        3,
+        "FLAC playback should reach the measuring phase"
+    );
     assert!(
         end >= began + 7_500_000,
         "FLAC should play at 2x (was {began} ticks, now {end} ticks)"

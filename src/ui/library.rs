@@ -50,11 +50,7 @@ fn page_shell(ctx: &UiContext, title: &str, subtitle: &str) -> PageShell {
 }
 
 fn message_label(text: &str) -> Label {
-    let label = Label::builder()
-        .label(text)
-        .xalign(0.0)
-        .wrap(true)
-        .build();
+    let label = Label::builder().label(text).xalign(0.0).wrap(true).build();
     label.add_css_class("jg-empty");
     label
 }
@@ -134,7 +130,8 @@ fn recently_played_page(ctx: &UiContext) -> ScrolledWindow {
 
                     let recent_albums = unique_recent_albums(tracks.as_slice(), 12);
                     if !recent_albums.is_empty() {
-                        let (header, _) = section_header("Recent Albums", Some(recent_albums.len()));
+                        let (header, _) =
+                            section_header("Recent Albums", Some(recent_albums.len()));
                         body.append(&header);
                         let shelf = GtkBox::new(Orientation::Horizontal, 12);
                         shelf.add_css_class("jg-shelf");
@@ -350,9 +347,7 @@ fn artists_page(ctx: &UiContext) -> ScrolledWindow {
                         return;
                     }
                     clear_box(&body);
-                    body.append(&message_label(&format!(
-                        "Could not load artists: {err:#}"
-                    )));
+                    body.append(&message_label(&format!("Could not load artists: {err:#}")));
                 }
             }
         },
@@ -393,9 +388,7 @@ fn albums_page(ctx: &UiContext) -> ScrolledWindow {
                         return;
                     }
                     clear_box(&body);
-                    body.append(&message_label(&format!(
-                        "Could not load albums: {err:#}"
-                    )));
+                    body.append(&message_label(&format!("Could not load albums: {err:#}")));
                 }
             }
         },
@@ -446,9 +439,7 @@ fn artist_page(ctx: &UiContext, artist_id: &str, name: &str) -> ScrolledWindow {
                         return;
                     }
                     clear_box(&body);
-                    body.append(&message_label(&format!(
-                        "Could not load albums: {err:#}"
-                    )));
+                    body.append(&message_label(&format!("Could not load albums: {err:#}")));
                 }
             }
         },
@@ -722,9 +713,8 @@ fn playlist_page(ctx: &UiContext, playlist: &PlaylistRef) -> ScrolledWindow {
                                         if err.downcast_ref::<Unauthorized>().is_some() {
                                             (ctx_done.on_logout)();
                                         } else {
-                                            let message = format!(
-                                                "Could not delete playlist: {err:#}"
-                                            );
+                                            let message =
+                                                format!("Could not delete playlist: {err:#}");
                                             (ctx_done.notice)(Some(&message));
                                         }
                                     }
@@ -756,9 +746,8 @@ fn playlist_page(ctx: &UiContext, playlist: &PlaylistRef) -> ScrolledWindow {
                                         if err.downcast_ref::<Unauthorized>().is_some() {
                                             (ctx_remove.on_logout)();
                                         } else {
-                                            let message = format!(
-                                                "Could not remove from playlist: {err:#}"
-                                            );
+                                            let message =
+                                                format!("Could not remove from playlist: {err:#}");
                                             (ctx_remove.notice)(Some(&message));
                                         }
                                     }
@@ -792,10 +781,9 @@ fn playlist_page(ctx: &UiContext, playlist: &PlaylistRef) -> ScrolledWindow {
 fn search_page(ctx: &UiContext) -> ScrolledWindow {
     let PageShell {
         root,
-        header:
-            PageHeader {
-                actions, subtitle, ..
-            },
+        header: PageHeader {
+            actions, subtitle, ..
+        },
         body,
     } = page_shell(ctx, "Search", "Artists, albums, tracks, and playlists");
     let _ = (actions, subtitle);
@@ -971,14 +959,8 @@ fn render_search_results(
                 .child_count
                 .map(|count| format!("{count} tracks"))
                 .unwrap_or_default();
-            list.append(&playlist_row(
-                ctx,
-                &playlist.id,
-                &playlist.name,
-                &subtitle,
-            ));
+            list.append(&playlist_row(ctx, &playlist.id, &playlist.name, &subtitle));
         }
         results.append(&list);
     }
 }
-

@@ -3,9 +3,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gtk4::prelude::*;
-use gtk4::{
-    Align, Box as GtkBox, Button, CheckButton, Image, Label, Orientation, Popover, Scale,
-};
+use gtk4::{Align, Box as GtkBox, Button, CheckButton, Image, Label, Orientation, Popover, Scale};
 
 use crate::config;
 use crate::jellyfin::client::Client;
@@ -362,7 +360,9 @@ impl PlaybackBar {
                     .map(|until| Instant::now() < until)
                     .unwrap_or(false);
                 if active && !user_seeking {
-                    let pos = position.map(|ticks| ticks as f64 / 10_000_000.0).unwrap_or(0.0);
+                    let pos = position
+                        .map(|ticks| ticks as f64 / 10_000_000.0)
+                        .unwrap_or(0.0);
                     if (seek.value() - pos).abs() > 0.05 {
                         seek.set_value(pos);
                     }

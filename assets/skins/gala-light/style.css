@@ -2,26 +2,27 @@
  * Gala Light.
  *
  * An aged-paper archive: the same occult deco rules in ink on parchment.
- * The dark base below is overridden by the light palette at the end.
+ * The rules below start from the dark styling; the light overrides for them
+ * follow at the end.
  */
 
 window.jg-window {
-  --jg-bg: #0a0f12;
-  --jg-panel: #0f1b1e;
-  --jg-panel-raised: #14262a;
-  --jg-sunken: #091013;
-  --jg-line: #213739;
-  --jg-line-strong: #35585a;
-  --jg-text: #ede6d6;
-  --jg-soft: #b9b4a3;
-  --jg-muted: #8e948c;
-  --jg-accent: #c9a45c;
-  --jg-accent-strong: #e7c08a;
-  --jg-accent-wash: rgba(201, 164, 92, 0.13);
-  --jg-accent-ink: #17120a;
-  --jg-sigil: #f0aa52;
-  --jg-danger: #ec7f86;
-  --jg-success: #74c7ad;
+  --jg-bg: #e8dfc9;
+  --jg-panel: #f4eddc;
+  --jg-panel-raised: #fbf5e7;
+  --jg-sunken: #ddd2b7;
+  --jg-line: #c3b491;
+  --jg-line-strong: #a4916a;
+  --jg-text: #1d1a14;
+  --jg-soft: #4b4436;
+  --jg-muted: #736a57;
+  --jg-accent: #7d5f28;
+  --jg-accent-strong: #6a4f1f;
+  --jg-accent-wash: rgba(125, 95, 40, 0.12);
+  --jg-accent-ink: #fbf5e7;
+  --jg-sigil: #b06a1c;
+  --jg-danger: #8c2f39;
+  --jg-success: #2f6f5e;
   --jg-radius: 6px;
   --jg-panel-radius: 4px;
   --jg-panel-border: 12px;
@@ -33,7 +34,7 @@ window.jg-window {
   --jg-display-tracking: 0.01em;
   --jg-label-spacing: 0.16em;
   --jg-frame: url("ui/frame.png");
-  --jg-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  --jg-shadow: 0 16px 40px rgba(58, 44, 18, 0.22);
 }
 
 headerbar.jg-header {
@@ -733,27 +734,6 @@ button.jg-window-control-maximize:active {
 }
 
 /* ---------- Light palette ---------- */
-
-window.jg-window {
-  --jg-bg: #e8dfc9;
-  --jg-panel: #f4eddc;
-  --jg-panel-raised: #fbf5e7;
-  --jg-sunken: #ddd2b7;
-  --jg-line: #c3b491;
-  --jg-line-strong: #a4916a;
-  --jg-text: #1d1a14;
-  --jg-soft: #4b4436;
-  --jg-muted: #736a57;
-  --jg-accent: #7d5f28;
-  --jg-accent-strong: #6a4f1f;
-  --jg-accent-wash: rgba(125, 95, 40, 0.12);
-  --jg-accent-ink: #fbf5e7;
-  --jg-sigil: #b06a1c;
-  --jg-danger: #8c2f39;
-  --jg-success: #2f6f5e;
-  --jg-frame: url("ui/frame.png");
-  --jg-shadow: 0 16px 40px rgba(58, 44, 18, 0.22);
-}
 
 headerbar.jg-header {
   background-image: linear-gradient(to bottom, #f6efdf, #e8dfc9);

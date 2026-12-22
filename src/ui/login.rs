@@ -2,7 +2,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{Align, Box as GtkBox, Button, Entry, Image, Label, Orientation, PasswordEntry, Spinner};
+use gtk4::{
+    Align, Box as GtkBox, Button, Entry, Image, Label, Orientation, PasswordEntry, Spinner,
+};
 
 use crate::config::Session;
 use crate::jellyfin::auth;

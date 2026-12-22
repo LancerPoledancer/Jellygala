@@ -304,7 +304,12 @@ pub enum PlaybackSource {
 }
 
 impl PlaybackSource {
-    pub fn play(&self, controller: &crate::playback_controller::PlaybackController, tracks: &[Track], start: usize) {
+    pub fn play(
+        &self,
+        controller: &crate::playback_controller::PlaybackController,
+        tracks: &[Track],
+        start: usize,
+    ) {
         match self {
             Self::Mixed => controller.play_tracks(tracks, start),
             Self::Album(context) => controller.play_album(context, tracks, start),
@@ -520,9 +525,7 @@ pub fn build_track_list(
                     let list_weak = list.downgrade();
                     let track = track.clone();
                     remove.connect_clicked(move |_| {
-                        if let (Some(row), Some(list)) =
-                            (row_weak.upgrade(), list_weak.upgrade())
-                        {
+                        if let (Some(row), Some(list)) = (row_weak.upgrade(), list_weak.upgrade()) {
                             if row.parent().is_some() {
                                 list.remove(&row);
                             }
@@ -707,7 +710,10 @@ fn show_playlist_chooser(ctx: &UiContext, menu: &Popover, menu_box: &GtkBox, tra
         menu_box.remove(&child);
     }
 
-    let heading = Label::builder().label("Add to playlist").xalign(0.0).build();
+    let heading = Label::builder()
+        .label("Add to playlist")
+        .xalign(0.0)
+        .build();
     heading.add_css_class("jg-menu-heading");
     menu_box.append(&heading);
 
@@ -764,7 +770,10 @@ fn show_playlist_chooser(ctx: &UiContext, menu: &Popover, menu_box: &GtkBox, tra
             match result {
                 Ok(playlists) => {
                     if playlists.is_empty() {
-                        let empty = Label::builder().label("No playlists yet").xalign(0.0).build();
+                        let empty = Label::builder()
+                            .label("No playlists yet")
+                            .xalign(0.0)
+                            .build();
                         empty.add_css_class("jg-empty");
                         menu_box.append(&empty);
                     }

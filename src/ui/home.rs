@@ -14,7 +14,7 @@ use crate::ui::components::{
     TrackListOptions,
 };
 use crate::ui::nav::{Route, Section, UiContext};
-use crate::ui::{spawn_task};
+use crate::ui::spawn_task;
 
 pub fn build(ctx: &UiContext) -> GtkBox {
     let outer = GtkBox::new(Orientation::Horizontal, 18);
@@ -106,7 +106,9 @@ fn build_sections(
     );
     content.append(&header);
     if recent_albums.is_empty() {
-        content.append(&empty_label("Nothing played yet. Start a record and it will appear here."));
+        content.append(&empty_label(
+            "Nothing played yet. Start a record and it will appear here.",
+        ));
     } else {
         let shelf = GtkBox::new(Orientation::Horizontal, 12);
         shelf.add_css_class("jg-shelf");
@@ -147,7 +149,9 @@ fn build_sections(
     );
     content.append(&header);
     if fav_tracks.is_empty() {
-        content.append(&empty_label("No liked songs yet. Tap a heart on any track."));
+        content.append(&empty_label(
+            "No liked songs yet. Tap a heart on any track.",
+        ));
     } else {
         let count = Rc::new(Cell::new(total_liked));
         let count_weak = count_label.downgrade();
@@ -170,11 +174,7 @@ fn build_sections(
 }
 
 fn empty_label(text: &str) -> Label {
-    let label = Label::builder()
-        .label(text)
-        .xalign(0.0)
-        .wrap(true)
-        .build();
+    let label = Label::builder().label(text).xalign(0.0).wrap(true).build();
     label.add_css_class("jg-empty");
     label
 }

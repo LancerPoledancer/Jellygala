@@ -165,11 +165,8 @@ mod tests {
     use std::time::Duration;
 
     fn temp_root(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "jellygala-cache-{}-{}",
-            name,
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("jellygala-cache-{}-{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -210,8 +207,14 @@ mod tests {
         cache.insert("track-3", &part).unwrap();
 
         // Budget is 100 bytes: only the newest file may remain.
-        assert!(cache.get("track-1").is_none(), "oldest entry should be evicted");
-        assert!(cache.get("track-2").is_none(), "second entry should be evicted");
+        assert!(
+            cache.get("track-1").is_none(),
+            "oldest entry should be evicted"
+        );
+        assert!(
+            cache.get("track-2").is_none(),
+            "second entry should be evicted"
+        );
         assert!(cache.get("track-3").is_some());
 
         let _ = fs::remove_dir_all(&root);

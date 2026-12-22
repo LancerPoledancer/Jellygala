@@ -103,8 +103,12 @@ impl Sidebar {
         buttons.push((Section::LikedSongs, liked_songs.clone()));
         list.append(&liked_songs);
 
-        let liked_albums =
-            Self::nav_button("media-optical-symbolic", "Liked Albums", nav, Route::LikedAlbums);
+        let liked_albums = Self::nav_button(
+            "media-optical-symbolic",
+            "Liked Albums",
+            nav,
+            Route::LikedAlbums,
+        );
         buttons.push((Section::LikedAlbums, liked_albums.clone()));
         list.append(&liked_albums);
 
@@ -113,7 +117,12 @@ impl Sidebar {
         buttons.push((Section::Artists, artists.clone()));
         list.append(&artists);
 
-        let albums = Self::nav_button("media-optical-cd-audio-symbolic", "Albums", nav, Route::Albums);
+        let albums = Self::nav_button(
+            "media-optical-cd-audio-symbolic",
+            "Albums",
+            nav,
+            Route::Albums,
+        );
         buttons.push((Section::Albums, albums.clone()));
         list.append(&albums);
 
@@ -206,11 +215,7 @@ impl Sidebar {
                 }
                 playlist_buttons.borrow_mut().clear();
                 let placeholder = |text: &str| {
-                    let label = Label::builder()
-                        .label(text)
-                        .xalign(0.0)
-                        .wrap(true)
-                        .build();
+                    let label = Label::builder().label(text).xalign(0.0).wrap(true).build();
                     label.add_css_class("jg-sidebar-empty");
                     label
                 };
@@ -330,8 +335,7 @@ impl Sidebar {
                             if err.downcast_ref::<Unauthorized>().is_some() {
                                 on_logout();
                             } else {
-                                let message =
-                                    format!("Could not create playlist: {err:#}");
+                                let message = format!("Could not create playlist: {err:#}");
                                 notice(Some(&message));
                             }
                         }

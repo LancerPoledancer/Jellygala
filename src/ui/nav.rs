@@ -119,9 +119,7 @@ impl SearchModel {
     {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
-        self.listeners
-            .borrow_mut()
-            .push((id, Rc::new(listener)));
+        self.listeners.borrow_mut().push((id, Rc::new(listener)));
         id
     }
 
@@ -265,12 +263,7 @@ impl Navigator {
         let Some(host) = self.host.borrow().upgrade() else {
             return;
         };
-        let route = self
-            .history
-            .borrow()
-            .last()
-            .cloned()
-            .unwrap_or(Route::Home);
+        let route = self.history.borrow().last().cloned().unwrap_or(Route::Home);
         let section = self.section.borrow().clone();
 
         while let Some(child) = host.first_child() {

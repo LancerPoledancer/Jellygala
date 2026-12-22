@@ -36,7 +36,7 @@ Or run directly with `cargo run`.
 
 1. Enter the server URL (for example `http://localhost:8096`), username, and password, then click **Log in**.
 2. Pick an artist, then an album — clicking a track queues the album and starts playback. Right-click a track for *Play next* / *Add to queue*.
-3. Use the bottom bar to pause/resume, seek, shuffle, cycle repeat, adjust volume, and open the queue panel.
+3. Use the bottom bar to pause/resume, seek, shuffle, cycle repeat, change speed, adjust volume, and open the queue panel.
 4. The settings menu switches skins at runtime; skins reload live while you edit them.
 5. Click **Log out** to clear the saved session.
 
@@ -68,7 +68,7 @@ The output is written to `dist/Jellygala-x86_64.AppImage`. The script downloads 
 cargo test
 ```
 
-The test suite starts a local mock Jellyfin server and covers login, browse endpoints, token headers, session file permissions, album-art decoding, and GStreamer playback with auth-header injection. Two tests are `#[ignore]`d: `builtin_stylesheets_parse` (initializes GTK — run it alone) and `live_login_against_real_server` (needs real credentials via environment variables).
+The test suite starts a local mock Jellyfin server (with HTTP range support for media) and covers login, browse endpoints, token headers, session file permissions, album-art decoding, GStreamer playback with auth-header injection, seeking and speed changes, and the local track cache. Two tests are `#[ignore]`d: `builtin_stylesheets_parse` (initializes GTK — run it alone) and `live_login_against_real_server` (needs real credentials via environment variables).
 
 ## Project layout
 
@@ -112,7 +112,7 @@ assets/
 tools/
   make_ui_assets.py       — generator for the Gala skins' PNG assets
 packaging/
-  build-appimage.sh        — AppImage build script
+  build-appimage.sh       — AppImage build script
   AppRun                  — AppImage entrypoint
   jellygala.desktop       — desktop file
   jellygala.png           — icon

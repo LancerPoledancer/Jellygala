@@ -45,11 +45,7 @@ impl Album {
         {
             return artist.to_string();
         }
-        if let Some(artist) = self
-            .artists
-            .iter()
-            .find(|artist| !artist.trim().is_empty())
-        {
+        if let Some(artist) = self.artists.iter().find(|artist| !artist.trim().is_empty()) {
             return artist.clone();
         }
         "Unknown Artist".to_string()
@@ -111,11 +107,7 @@ impl Track {
         {
             return artist.to_string();
         }
-        if let Some(artist) = self
-            .artists
-            .iter()
-            .find(|artist| !artist.trim().is_empty())
-        {
+        if let Some(artist) = self.artists.iter().find(|artist| !artist.trim().is_empty()) {
             return artist.clone();
         }
         "Unknown Artist".to_string()
@@ -293,11 +285,7 @@ struct CreatedPlaylist {
 }
 
 /// Creates a playlist on the server, optionally seeded with tracks.
-pub async fn create_playlist(
-    client: &Client,
-    name: &str,
-    track_ids: &[String],
-) -> Result<String> {
+pub async fn create_playlist(client: &Client, name: &str, track_ids: &[String]) -> Result<String> {
     #[derive(serde::Serialize)]
     struct CreatePlaylist<'a> {
         #[serde(rename = "Name")]

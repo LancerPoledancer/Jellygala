@@ -2,7 +2,7 @@
 name = "jellygala"
 version = "0.1.0"
 edition = "2021"
-description = "A basic Linux music player for Jellyfin"
+description = "A Linux music player for Jellyfin"
 license = "MIT"
 
 [dependencies]

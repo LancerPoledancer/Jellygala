@@ -1,7 +1,5 @@
 use gtk4::prelude::*;
-use gtk4::{
-    accessible, ApplicationWindow, Box as GtkBox, Button, HeaderBar, Image, Orientation,
-};
+use gtk4::{accessible, ApplicationWindow, Box as GtkBox, Button, HeaderBar, Image, Orientation};
 
 /// Builds the GNOME/macOS-style circular window controls in the canonical
 /// close, minimize, maximize order.

@@ -303,14 +303,7 @@ fn draw(
     draw_medallion(cr, tx, cy, radius, accent, dim);
 }
 
-fn draw_medallion(
-    cr: &cairo::Context,
-    tx: f64,
-    cy: f64,
-    radius: f64,
-    accent: Color,
-    dim: f64,
-) {
+fn draw_medallion(cr: &cairo::Context, tx: f64, cy: f64, radius: f64, accent: Color, dim: f64) {
     // Drop shadow.
     let shadow = cairo::RadialGradient::new(
         tx,

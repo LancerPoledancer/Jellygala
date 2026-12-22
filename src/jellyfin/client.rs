@@ -248,11 +248,7 @@ impl Client {
     }
 
     /// POSTs without a request body, passing query parameters.
-    pub async fn post_no_content_query(
-        &self,
-        path: &str,
-        query: &[(&str, String)],
-    ) -> Result<()> {
+    pub async fn post_no_content_query(&self, path: &str, query: &[(&str, String)]) -> Result<()> {
         let url = format!("{}{}", self.base_url, path);
         let mut request = self.http.post(&url);
         if !query.is_empty() {
@@ -266,11 +262,7 @@ impl Client {
     }
 
     /// Sends an empty DELETE request with query parameters.
-    pub async fn delete_no_content(
-        &self,
-        path: &str,
-        query: &[(&str, String)],
-    ) -> Result<()> {
+    pub async fn delete_no_content(&self, path: &str, query: &[(&str, String)]) -> Result<()> {
         let url = format!("{}{}", self.base_url, path);
         let mut request = self.http.delete(&url);
         if !query.is_empty() {

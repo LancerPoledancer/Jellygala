@@ -555,14 +555,7 @@ fn disc_hit(canvas: &DrawingArea, x: f64, y: f64) -> bool {
 }
 
 /// Paints the static record body: shadow, vinyl disc, grooves, and sheen.
-fn draw_vinyl_body(
-    cr: &cairo::Context,
-    cx: f64,
-    cy: f64,
-    disc_r: f64,
-    light: bool,
-    playing: bool,
-) {
+fn draw_vinyl_body(cr: &cairo::Context, cx: f64, cy: f64, disc_r: f64, light: bool, playing: bool) {
     cr.set_source_rgba(0.0, 0.0, 0.0, if light { 0.18 } else { 0.45 });
     cr.arc(cx + 2.0, cy + 4.0, disc_r + 4.0, 0.0, TAU);
     cr.fill().ok();
@@ -735,14 +728,44 @@ fn paint_label(
             cr.restore().ok();
         }
     } else {
-        let label_gradient =
-            cairo::RadialGradient::new(cx - label_r * 0.3, cy - label_r * 0.3, 1.0, cx, cy, label_r);
+        let label_gradient = cairo::RadialGradient::new(
+            cx - label_r * 0.3,
+            cy - label_r * 0.3,
+            1.0,
+            cx,
+            cy,
+            label_r,
+        );
         let center = if light {
-            accent.mix(Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, 0.55)
+            accent.mix(
+                Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 1.0,
+                },
+                0.55,
+            )
         } else {
-            accent.mix(Color { r: 0.08, g: 0.07, b: 0.06, a: 1.0 }, 0.45)
+            accent.mix(
+                Color {
+                    r: 0.08,
+                    g: 0.07,
+                    b: 0.06,
+                    a: 1.0,
+                },
+                0.45,
+            )
         };
-        let edge = accent.mix(Color { r: 0.05, g: 0.04, b: 0.04, a: 1.0 }, 0.35);
+        let edge = accent.mix(
+            Color {
+                r: 0.05,
+                g: 0.04,
+                b: 0.04,
+                a: 1.0,
+            },
+            0.35,
+        );
         label_gradient.add_color_stop_rgba(0.0, center.r, center.g, center.b, 1.0);
         label_gradient.add_color_stop_rgba(1.0, edge.r, edge.g, edge.b, 1.0);
         cr.arc(cx, cy, label_r, 0.0, TAU);

@@ -114,7 +114,9 @@ pub fn build(controller: &Rc<PlaybackController>, client: &Client, bus: &Snapsho
             if !scroll.is_mapped() {
                 if active.get() != -1 {
                     let lines = lines.borrow();
-                    if let Some(old) = usize::try_from(active.get()).ok().and_then(|i| lines.get(i))
+                    if let Some(old) = usize::try_from(active.get())
+                        .ok()
+                        .and_then(|i| lines.get(i))
                     {
                         old.label.remove_css_class("active");
                     }
@@ -153,7 +155,10 @@ pub fn build(controller: &Rc<PlaybackController>, client: &Client, bus: &Snapsho
                 }
             };
             if index != active.get() {
-                if let Some(old) = usize::try_from(active.get()).ok().and_then(|i| lines.get(i)) {
+                if let Some(old) = usize::try_from(active.get())
+                    .ok()
+                    .and_then(|i| lines.get(i))
+                {
                     old.label.remove_css_class("active");
                 }
                 active.set(index);
