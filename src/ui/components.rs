@@ -556,7 +556,15 @@ pub fn build_track_list(
         let menu = Popover::new();
         menu.add_css_class("jg-menu");
         menu.set_has_arrow(false);
-        menu.set_parent(&list);
+        // Anchor the menu to the page host instead of the list: a popover
+        // parented inside a scrolled area drags the scroll position along
+        // when its content changes (e.g. the playlist chooser appearing).
+        let anchor: gtk4::Widget = ctx
+            .nav
+            .host_widget()
+            .map(|host| host.upcast())
+            .unwrap_or_else(|| list.clone().upcast());
+        menu.set_parent(&anchor);
         let menu_box = GtkBox::new(Orientation::Vertical, 2);
         menu.set_child(Some(&menu_box));
 
@@ -576,18 +584,34 @@ pub fn build_track_list(
             let menu = menu.clone();
             let target = target.clone();
             let list_for_click = list.clone();
+            let anchor = anchor.clone();
             let gesture = GestureClick::new();
             gesture.set_button(3);
             gesture.connect_pressed(move |_, _, x, y| {
                 let Some(row) = list_for_click.row_at_y(y as i32) else {
                     return;
                 };
-                let rect = gtk4::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
+                // The gesture reports coordinates inside the list; the menu is
+                // anchored to the host, so translate across the hierarchy.
+                let (px, py) = list_for_click
+                    .compute_bounds(&anchor)
+                    .map(|bounds| (f64::from(bounds.x()) + x, f64::from(bounds.y()) + y))
+                    .unwrap_or((x, y));
+                let rect = gtk4::gdk::Rectangle::new(px as i32, py as i32, 1, 1);
                 menu.set_pointing_to(Some(&rect));
                 *target.borrow_mut() = Some(row.index() as usize);
                 menu.popup();
             });
             list.add_controller(gesture);
+        }
+
+        // The menu is no longer a child of the list, so tear it down with it.
+        {
+            let menu = menu.clone();
+            list.connect_destroy(move |_| {
+                menu.popdown();
+                menu.unparent();
+            });
         }
 
         {
@@ -816,16 +840,21 @@ pub fn album_ref_card(ctx: &UiContext, album: &AlbumRef, size: u32) -> Button {
     );
     body.append(&cover);
 
+    // Captions sit centered under the artwork and are capped to roughly the
+    // cover width: without a cap, one very long album title widens every card
+    // (the grid is homogeneous) and only two fit per row.
     let title = Label::builder()
         .label(&album.name)
-        .xalign(0.0)
+        .xalign(0.5)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .max_width_chars(((size / 7).max(10)) as i32)
         .build();
     title.add_css_class("jg-card-title");
     let artist = Label::builder()
         .label(&album.artist)
-        .xalign(0.0)
+        .xalign(0.5)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .max_width_chars(((size / 6).max(10)) as i32)
         .build();
     artist.add_css_class("jg-card-artist");
     body.append(&title);

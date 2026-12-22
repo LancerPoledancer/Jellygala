@@ -60,6 +60,13 @@ impl PlaybackBar {
         cover.set_visible(false);
         cover.add_css_class("jg-transport-cover");
 
+        // The artwork doubles as the turntable toggle, like the button.
+        let cover_button = Button::new();
+        cover_button.add_css_class("jg-transport-cover-btn");
+        cover_button.set_valign(Align::Center);
+        cover_button.set_tooltip_text(Some("Turntable"));
+        cover_button.set_child(Some(&cover));
+
         let title = Label::builder()
             .label("Nothing playing")
             .xalign(0.0)
@@ -119,7 +126,7 @@ impl PlaybackBar {
         queue_box.append(&queue_button);
 
         let row1 = GtkBox::new(Orientation::Horizontal, 8);
-        row1.append(&cover);
+        row1.append(&cover_button);
         row1.append(&text);
         row1.append(&shuffle);
         row1.append(&previous);
@@ -183,6 +190,10 @@ impl PlaybackBar {
             repeat.connect_clicked(move |_| controller.cycle_repeat());
         }
         queue_button.connect_clicked(move |_| on_queue());
+        {
+            let on_turntable = on_turntable.clone();
+            cover_button.connect_clicked(move |_| on_turntable());
+        }
         turntable_button.connect_clicked(move |_| on_turntable());
 
         {

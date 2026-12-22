@@ -35,6 +35,15 @@ fn platter(w: f64, h: f64) -> (f64, f64, f64) {
     (w * PLATTER_CX, h * PLATTER_CY, h * PLATTER_R)
 }
 
+/// Pivot position and stroke scale of the tonearm for a canvas size. Shared
+/// by the drawing code and the lyrics layout, which starts just right of it.
+fn tonearm(w: f64, h: f64) -> (f64, f64, f64) {
+    let (cx, _, disc_r) = platter(w, h);
+    let s = (disc_r / 96.5).min(3.0);
+    let pivot_x = (w * 0.52).max(cx + disc_r + 14.0 * s);
+    (pivot_x, h * 0.18, s)
+}
+
 struct TurntableState {
     angle: f64,
     playing: bool,
@@ -92,7 +101,22 @@ pub fn build(
     // Draw function owns the state while the canvas is alive.
     {
         let state = state.clone();
+        let lyrics_weak = lyrics.downgrade();
+        let last_width = Cell::new(0i32);
         canvas.set_draw_func(move |area, cr, width, height| {
+            // Size the lyrics column from the canvas: it starts just right of
+            // the tonearm, so the gap next to the record stays small and the
+            // text can be as large as the space allows.
+            if let Some(lyrics) = lyrics_weak.upgrade() {
+                let w = f64::from(width);
+                let h = f64::from(height);
+                let (pivot_x, _, s) = tonearm(w, h);
+                let target = (w - (pivot_x + 15.0 * s + 42.0)).clamp(300.0, 640.0) as i32;
+                if (target - last_width.get()).abs() > 8 {
+                    last_width.set(target);
+                    lyrics.set_size_request(target, -1);
+                }
+            }
             draw(area, cr, width, height, &state.borrow());
         });
     }
@@ -531,9 +555,7 @@ fn draw(area: &DrawingArea, cr: &cairo::Context, width: i32, height: i32, state:
     // ----- tonearm -----
     // The stand-off hugs the record's edge so the right side of the panel
     // stays free, and the arm reaches deep across the vinyl.
-    let s = (disc_r / 96.5).min(3.0);
-    let pivot_x = (w * 0.52).max(cx + disc_r + 14.0 * s);
-    let pivot_y = h * 0.18;
+    let (pivot_x, pivot_y, s) = tonearm(w, h);
     let (tip_x, tip_y) = if state.has_track {
         // Needle resting on the grooves, aligned with the pivot.
         let dx = pivot_x - cx;

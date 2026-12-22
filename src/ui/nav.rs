@@ -221,6 +221,12 @@ impl Navigator {
         self.search.clone()
     }
 
+    /// The widget hosting routed pages. Useful as an anchor for popovers that
+    /// must live outside a page's scroll area.
+    pub fn host_widget(&self) -> Option<GtkBox> {
+        self.host.borrow().upgrade()
+    }
+
     /// Selects a sidebar section from the top level, replacing history.
     pub fn open_root(self: &Rc<Self>, route: Route, section: Section) {
         *self.section.borrow_mut() = section;

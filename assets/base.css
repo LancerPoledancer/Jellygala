@@ -333,6 +333,29 @@ scrolledwindow.jg-panel-body {
   color: var(--jg-accent-strong);
 }
 
+/* Heart toggles are bare glyphs, not chrome buttons. */
+
+button.jg-heart-btn {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: var(--jg-muted);
+}
+
+button.jg-heart-btn:hover {
+  background-color: var(--jg-accent-wash);
+  color: var(--jg-accent-strong);
+}
+
+.jg-heart-glyph {
+  font-size: 15px;
+}
+
 .jg-album-header {
   padding: 2px 4px 6px 4px;
 }
@@ -404,6 +427,45 @@ button.jg-album-card:focus-visible {
 .jg-card-artist {
   font-size: 11px;
   color: var(--jg-muted);
+}
+
+/* ---------- Artist tiles ---------- */
+
+/* Same bare-button treatment as album cards: the portrait is the object. */
+button.jg-artist-tile {
+  padding: 4px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: var(--jg-text);
+}
+
+button.jg-artist-tile:hover,
+button.jg-artist-tile:active {
+  background: none;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.jg-artist-tile:focus-visible {
+  outline: 1px solid var(--jg-accent);
+  outline-offset: 4px;
+}
+
+.jg-artist-avatar {
+  border-radius: 50%;
+  background-color: var(--jg-sunken);
+}
+
+.jg-artist-icon {
+  color: var(--jg-muted);
+}
+
+.jg-artist-name {
+  font-size: 12px;
+  color: var(--jg-soft);
 }
 
 /* ---------- Buttons ---------- */
@@ -567,6 +629,17 @@ scale.jg-sigil-scale {
 .jg-transport-cover {
   border-radius: var(--jg-radius);
   border: 1px solid var(--jg-line);
+}
+
+button.jg-transport-cover-btn {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  min-width: 0;
+  min-height: 0;
 }
 
 .jg-transport-time {
@@ -933,30 +1006,43 @@ scrollbar.vertical > range > trough {
 /* Lyrics panel floating on the right of the turntable. */
 
 .jg-lyrics {
-  padding: 4px 2px 4px 18px;
+  padding: 10px 4px 10px 26px;
+}
+
+/* The skins style .jg-panel-title for small captions; the lyrics heading
+ * needs to be readable at a glance. */
+.jg-lyrics .jg-panel-title {
+  font-size: 17px;
+}
+
+/* Hidden, not disabled: the scrollbar must keep driving the viewport for the
+ * follow-along scrolling, it just should not be visible. */
+.jg-lyrics-scroll scrollbar {
+  opacity: 0;
 }
 
 .jg-lyrics-track {
   font-family: var(--jg-font-body);
-  font-size: 11px;
+  font-size: 14px;
   color: var(--jg-muted);
-  margin-bottom: 6px;
+  margin-bottom: 10px;
 }
 
 .jg-lyrics-line {
   font-family: var(--jg-font-body);
-  font-size: 13px;
+  font-size: 20px;
+  line-height: 1.35;
   color: var(--jg-soft);
 }
 
 .jg-lyrics-line.active {
   color: var(--jg-accent-strong);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .jg-lyrics-empty {
   font-family: var(--jg-font-body);
-  font-size: 12px;
+  font-size: 14px;
   font-style: italic;
   color: var(--jg-muted);
 }
