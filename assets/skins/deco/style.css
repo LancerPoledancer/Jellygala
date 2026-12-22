@@ -606,6 +606,24 @@ entry.jg-toolbar-search:focus {
     0 0 10px rgba(201, 164, 92, 0.2);
 }
 
+/* Suggestions share the search field's smoked lacquer instead of the
+ * teal panel tone, so the dropdown reads as part of the toolbar. */
+popover.jg-search-popover {
+  background-color: #0c0906;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(201, 164, 92, 0.08),
+    transparent 45%
+  );
+  border-color: rgba(201, 164, 92, 0.30);
+}
+
+.jg-theme-light popover.jg-search-popover {
+  background-color: #f6efdf;
+  background-image: none;
+  border-color: rgba(125, 95, 40, 0.30);
+}
+
 .jg-sidebar-heading {
   font-family: var(--jg-font-label);
   font-size: 9px;

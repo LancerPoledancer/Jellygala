@@ -3,9 +3,11 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, HeaderBar, Image, Label, Orientation, Overlay, SearchEntry,
+    Align, Box as GtkBox, Button, HeaderBar, Image, Label, Orientation, Overlay, Popover,
+    SearchEntry,
 };
 
+use crate::jellyfin::api;
 use crate::jellyfin::client::Client;
 use crate::playback_controller::PlaybackController;
 use crate::skin::SkinManager;
@@ -15,7 +17,7 @@ use crate::ui::nav::{Navigator, Route, Section};
 use crate::ui::playback::PlaybackBar;
 use crate::ui::queue::QueuePanel;
 use crate::ui::sidebar::Sidebar;
-use crate::ui::{Notice, SnapshotBus};
+use crate::ui::{spawn_task, Notice, SnapshotBus};
 
 const ART_CACHE_CAPACITY: usize = 96;
 
@@ -39,6 +41,176 @@ fn apply_sigil(image: &Image, state: &crate::skin::SkinState) {
         state.skin.dir.join("ui/sigil-light.png")
     };
     set_sigil(image, &path);
+}
+
+/// How many entries the search suggestion dropdown shows at most.
+const SUGGESTION_LIMIT: usize = 8;
+
+/// One row of the suggestion dropdown: an item that matched the typed query.
+struct SuggestionItem {
+    title: String,
+    subtitle: String,
+    /// Jellyfin item id whose primary image is used as the thumbnail.
+    image_id: String,
+    /// Themed icon shown when the item has no image.
+    fallback: &'static str,
+}
+
+fn clear_suggestions(list: &GtkBox) {
+    while let Some(child) = list.first_child() {
+        list.remove(&child);
+    }
+}
+
+fn suggestion_row(art: &ArtCache, client: &Client, item: &SuggestionItem) -> Button {
+    let button = Button::new();
+    // Never take keyboard focus: the entry keeps receiving typed text while
+    // the dropdown is open.
+    button.set_can_focus(false);
+    button.add_css_class("jg-suggestion");
+
+    let row = GtkBox::new(Orientation::Horizontal, 10);
+
+    let thumb = GtkBox::new(Orientation::Vertical, 0);
+    thumb.add_css_class("jg-suggestion-art");
+    thumb.set_size_request(36, 36);
+    thumb.set_valign(Align::Center);
+    let icon = Image::from_icon_name(item.fallback);
+    icon.add_css_class("jg-suggestion-fallback");
+    icon.set_pixel_size(16);
+    thumb.append(&icon);
+    {
+        let thumb_weak = thumb.downgrade();
+        art.load(client, &item.image_id, 72, move |texture| {
+            let (Some(thumb), Some(texture)) = (thumb_weak.upgrade(), texture) else {
+                return;
+            };
+            while let Some(child) = thumb.first_child() {
+                thumb.remove(&child);
+            }
+            let photo = Image::from_paintable(Some(&texture));
+            photo.set_pixel_size(36);
+            photo.add_css_class("jg-suggestion-photo");
+            thumb.append(&photo);
+        });
+    }
+
+    let texts = GtkBox::new(Orientation::Vertical, 0);
+    texts.set_valign(Align::Center);
+    texts.set_hexpand(true);
+    let title = Label::builder()
+        .label(&item.title)
+        .xalign(0.0)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .build();
+    title.add_css_class("jg-suggestion-name");
+    let subtitle = Label::builder()
+        .label(&item.subtitle)
+        .xalign(0.0)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .build();
+    subtitle.add_css_class("jg-suggestion-kind");
+    texts.append(&title);
+    texts.append(&subtitle);
+
+    row.append(&thumb);
+    row.append(&texts);
+    button.set_child(Some(&row));
+    button
+}
+
+/// Fills the dropdown with the first few matches, grouped artists → albums →
+/// tracks → playlists. `committed` holds the query already sent to the Search
+/// page, so a suggestion click (or the delayed signal after it) does not
+/// immediately re-open the dropdown.
+#[allow(clippy::too_many_arguments)]
+fn fill_suggestions(
+    list: &GtkBox,
+    popover: &Popover,
+    entry: &SearchEntry,
+    nav: &Rc<Navigator>,
+    committed: &Rc<RefCell<String>>,
+    art: &ArtCache,
+    client: &Client,
+    data: &api::SearchResults,
+) {
+    clear_suggestions(list);
+    let mut entries: Vec<SuggestionItem> = Vec::new();
+    for artist in &data.artists {
+        entries.push(SuggestionItem {
+            title: artist.name.clone(),
+            subtitle: "Artist".to_string(),
+            image_id: artist.id.clone(),
+            fallback: "system-users-symbolic",
+        });
+    }
+    for album in &data.albums {
+        let artist = album
+            .album_artist
+            .clone()
+            .or_else(|| album.artists.first().cloned());
+        entries.push(SuggestionItem {
+            title: album.name.clone(),
+            subtitle: match artist {
+                Some(artist) => format!("Album · {artist}"),
+                None => "Album".to_string(),
+            },
+            image_id: album.id.clone(),
+            fallback: "media-optical-symbolic",
+        });
+    }
+    for track in &data.tracks {
+        let artist = track
+            .artists
+            .first()
+            .cloned()
+            .or_else(|| track.album_artist.clone());
+        entries.push(SuggestionItem {
+            title: track.name.clone(),
+            subtitle: match artist {
+                Some(artist) => format!("Song · {artist}"),
+                None => "Song".to_string(),
+            },
+            image_id: track.album_id.clone().unwrap_or_else(|| track.id.clone()),
+            fallback: "audio-x-generic-symbolic",
+        });
+    }
+    for playlist in &data.playlists {
+        entries.push(SuggestionItem {
+            title: playlist.name.clone(),
+            subtitle: match playlist.child_count {
+                Some(count) => format!("Playlist · {count} tracks"),
+                None => "Playlist".to_string(),
+            },
+            image_id: playlist.id.clone(),
+            fallback: "view-list-symbolic",
+        });
+    }
+    // The same name can come back from several entity types (or the same
+    // track from different albums); keep the first hit per title.
+    let mut seen = std::collections::HashSet::new();
+    entries.retain(|item| seen.insert(item.title.to_lowercase()));
+    entries.truncate(SUGGESTION_LIMIT);
+    if entries.is_empty() {
+        popover.popdown();
+        return;
+    }
+    for item in entries {
+        let button = suggestion_row(art, client, &item);
+        let entry = entry.clone();
+        let nav = nav.clone();
+        let popover = popover.clone();
+        let committed = committed.clone();
+        let name = item.title;
+        button.connect_clicked(move |_| {
+            *committed.borrow_mut() = name.clone();
+            entry.set_text(&name);
+            popover.popdown();
+            nav.open_search();
+        });
+        list.append(&button);
+    }
+    popover.popup();
 }
 
 /// Builds the navigation shell: header, sidebar, content host, transport, and
@@ -215,15 +387,93 @@ pub fn build(
         notice.clone(),
         on_logout.clone(),
     );
+    // ----- search: suggestions while typing, full page on commit -----
+    let suggestion_list = GtkBox::new(Orientation::Vertical, 0);
+    suggestion_list.add_css_class("jg-search-suggestions");
+    let suggestion_popover = Popover::new();
+    suggestion_popover.add_css_class("jg-search-popover");
+    suggestion_popover.set_can_focus(false);
+    suggestion_popover.set_has_arrow(false);
+    suggestion_popover.set_position(gtk4::PositionType::Bottom);
+    // Autohide would take a keyboard grab on popup, which stops the entry
+    // from receiving typed text. Dismiss manually instead (see below).
+    suggestion_popover.set_autohide(false);
+    suggestion_popover.set_child(Some(&suggestion_list));
+    suggestion_popover.set_parent(&search);
+
+    // Close the dropdown when the entry loses focus or Escape is pressed.
+    {
+        let popover = suggestion_popover.clone();
+        let focus = gtk4::EventControllerFocus::new();
+        focus.connect_leave(move |_| popover.popdown());
+        search.add_controller(focus);
+    }
+    {
+        let popover = suggestion_popover.clone();
+        search.connect_stop_search(move |_| popover.popdown());
+    }
+
+    // Query that was committed to the Search page (Enter or a suggestion).
+    let committed = Rc::new(RefCell::new(String::new()));
+
+    {
+        let nav = navigator.clone();
+        let popover = suggestion_popover.clone();
+        let committed = committed.clone();
+        search.connect_activate(move |entry| {
+            *committed.borrow_mut() = entry.text().trim().to_string();
+            popover.popdown();
+            nav.open_search();
+        });
+    }
     {
         let nav = navigator.clone();
         let search_model = navigator.search_model();
+        let client = client.clone();
+        let art = art.clone();
+        let generation = Rc::new(Cell::new(0u64));
+        let popover = suggestion_popover.clone();
+        let list = suggestion_list.clone();
+        let committed = committed.clone();
         search.connect_search_changed(move |entry| {
             let text = entry.text().to_string();
             search_model.set_text(&text);
-            if !text.is_empty() {
-                nav.open_search();
+            let term = text.trim().to_string();
+            let gen = generation.get().wrapping_add(1);
+            generation.set(gen);
+            if term.is_empty() || term == *committed.borrow() {
+                clear_suggestions(&list);
+                popover.popdown();
+                return;
             }
+            let client = client.clone();
+            let popover_done = popover.clone();
+            let list_done = list.clone();
+            let generation_done = generation.clone();
+            let nav_done = nav.clone();
+            let entry_done = entry.clone();
+            let committed_done = committed.clone();
+            let art_done = art.clone();
+            let client_done = client.clone();
+            spawn_task(
+                async move { api::search(&client, &term).await },
+                move |result| {
+                    if generation_done.get() != gen {
+                        return;
+                    }
+                    let Ok(data) = result else { return };
+                    fill_suggestions(
+                        &list_done,
+                        &popover_done,
+                        &entry_done,
+                        &nav_done,
+                        &committed_done,
+                        &art_done,
+                        &client_done,
+                        &data,
+                    );
+                },
+            );
         });
     }
     let sidebar = Sidebar::new(

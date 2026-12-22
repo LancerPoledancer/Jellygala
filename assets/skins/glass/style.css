@@ -363,6 +363,24 @@ popover.jg-menu {
   );
 }
 
+popover.jg-search-popover {
+  background-color: rgba(16, 20, 28, 0.96);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.10),
+    rgba(255, 255, 255, 0.02)
+  );
+}
+
+.jg-theme-light popover.jg-search-popover {
+  background-color: rgba(248, 250, 253, 0.96);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.55),
+    rgba(255, 255, 255, 0.20)
+  );
+}
+
 popover.jg-menu contents {
   background: transparent;
 }
