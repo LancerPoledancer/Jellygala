@@ -341,11 +341,26 @@ button.jg-play {
 
 popover.jg-menu {
   border-radius: 16px;
-  background-color: var(--jg-panel-raised);
-  background-image: none;
+  /* GTK has no backdrop blur, so the glass tint sits on an almost opaque
+   * base - otherwise the content behind the menu shows straight through. */
+  background-color: rgba(16, 20, 28, 0.96);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.10),
+    rgba(255, 255, 255, 0.02)
+  );
   border: 1px solid var(--jg-line-strong);
   padding: 8px;
   box-shadow: 0 20px 46px rgba(0, 0, 0, 0.35);
+}
+
+.jg-theme-light popover.jg-menu {
+  background-color: rgba(248, 250, 253, 0.96);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.55),
+    rgba(255, 255, 255, 0.20)
+  );
 }
 
 popover.jg-menu contents {
