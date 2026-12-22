@@ -249,17 +249,33 @@ button.jg-window-control-close:active {
   min-width: 22px;
 }
 
-/* Liked marker beside a row's duration: filled when liked, translucent
+/* Quick like toggle beside a row's duration: filled when liked, translucent
  * when not. */
-.jg-row-like {
-  font-size: 11px;
+button.jg-row-like {
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  background-image: none;
+  box-shadow: none;
   color: var(--jg-muted);
   opacity: 0.35;
 }
 
-.jg-row-like.liked {
+button.jg-row-like:hover {
+  opacity: 0.7;
+  background-color: var(--jg-accent-wash);
+}
+
+button.jg-row-like.liked {
   color: var(--jg-accent-strong);
   opacity: 1;
+}
+
+.jg-row-like-glyph {
+  font-size: 11px;
 }
 
 .jg-row-marker {
