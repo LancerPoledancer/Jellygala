@@ -996,11 +996,18 @@ scrollbar.vertical > range > trough {
 }
 
 /* Full-bleed turntable: the record runs edge to edge, so the framed panel
- * treatment (border image + padding) is dropped for this surface. */
-.jg-turntable-panel {
+ * treatment (border image, background, padding) is dropped for this surface.
+ * The doubled class out-ranks the skins' own .jg-panel rules - otherwise
+ * Liquid Glass re-applies its 14px padding and frosted gradient on top. */
+.jg-panel.jg-turntable-panel,
+.jg-theme-light .jg-panel.jg-turntable-panel {
   padding: 0;
   border: none;
   border-image: none;
+  border-radius: 0;
+  background: none;
+  background-image: none;
+  box-shadow: none;
 }
 
 /* Lyrics panel floating on the right of the turntable. */

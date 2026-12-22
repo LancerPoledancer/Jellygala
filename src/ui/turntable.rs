@@ -51,6 +51,80 @@ struct TurntableState {
     track_id: Option<String>,
     art: Option<cairo::ImageSurface>,
     art_token: u64,
+    /// Static layers cached for the current canvas size and state.
+    vinyl: Option<LayerCache>,
+    arm: Option<LayerCache>,
+}
+
+/// Key describing everything a cached layer depends on: canvas size plus the
+/// state bits and accent colour used while painting it.
+#[derive(Clone, PartialEq)]
+struct LayerKey {
+    width: i32,
+    height: i32,
+    light: bool,
+    playing: bool,
+    has_track: bool,
+    accent: [u64; 4],
+}
+
+impl LayerKey {
+    fn new(
+        width: i32,
+        height: i32,
+        light: bool,
+        playing: bool,
+        has_track: bool,
+        accent: Color,
+    ) -> Self {
+        Self {
+            width,
+            height,
+            light,
+            playing,
+            has_track,
+            accent: [
+                accent.r.to_bits(),
+                accent.g.to_bits(),
+                accent.b.to_bits(),
+                accent.a.to_bits(),
+            ],
+        }
+    }
+}
+
+/// Offscreen copy of a static layer. Repainting gradients, thick strokes and
+/// many arcs every frame is what makes fullscreen drawing choppy; a frame
+/// then costs one blit per layer instead.
+struct LayerCache {
+    key: LayerKey,
+    surface: cairo::ImageSurface,
+}
+
+/// Returns the cached layer for `key`, repainting it with `paint` when the
+/// key changed.
+fn cached_layer(
+    slot: &mut Option<LayerCache>,
+    key: LayerKey,
+    paint: impl FnOnce(&cairo::Context),
+) -> Option<cairo::ImageSurface> {
+    let valid = slot.as_ref().is_some_and(|cache| cache.key == key);
+    if !valid {
+        let surface =
+            cairo::ImageSurface::create(cairo::Format::ARgb32, key.width, key.height).ok()?;
+        {
+            let cr = cairo::Context::new(&surface).ok()?;
+            cr.set_operator(cairo::Operator::Source);
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.0);
+            cr.paint().ok();
+            cr.set_operator(cairo::Operator::Over);
+            cr.set_line_join(cairo::LineJoin::Round);
+            cr.set_line_cap(cairo::LineCap::Round);
+            paint(&cr);
+        }
+        *slot = Some(LayerCache { key, surface });
+    }
+    slot.as_ref().map(|cache| cache.surface.clone())
 }
 
 /// Builds the turntable view.
@@ -96,6 +170,8 @@ pub fn build(
         track_id: None,
         art: None,
         art_token: 0,
+        vinyl: None,
+        arm: None,
     }));
 
     // Draw function owns the state while the canvas is alive.
@@ -117,7 +193,7 @@ pub fn build(
                     lyrics.set_size_request(target, -1);
                 }
             }
-            draw(area, cr, width, height, &state.borrow());
+            draw(area, cr, width, height, &mut state.borrow_mut());
         });
     }
 
@@ -432,26 +508,27 @@ fn disc_hit(canvas: &DrawingArea, x: f64, y: f64) -> bool {
     dx * dx + dy * dy <= disc_r * disc_r
 }
 
-fn draw(area: &DrawingArea, cr: &cairo::Context, width: i32, height: i32, state: &TurntableState) {
-    let w = f64::from(width);
-    let h = f64::from(height);
-    if w < 80.0 || h < 80.0 {
-        return;
-    }
-
-    let accent = Color::from_gdk(area.color());
-    let light = prefers_light(area.upcast_ref());
-    cr.set_line_join(cairo::LineJoin::Round);
-    cr.set_line_cap(cairo::LineCap::Round);
-
-    // ----- vinyl -----
-    let (cx, cy, disc_r) = platter(w, h);
-
+/// Paints the static record body: shadow, vinyl disc, grooves, and sheen.
+fn draw_vinyl_body(
+    cr: &cairo::Context,
+    cx: f64,
+    cy: f64,
+    disc_r: f64,
+    light: bool,
+    playing: bool,
+) {
     cr.set_source_rgba(0.0, 0.0, 0.0, if light { 0.18 } else { 0.45 });
     cr.arc(cx + 2.0, cy + 4.0, disc_r + 4.0, 0.0, TAU);
     cr.fill().ok();
 
-    let vinyl = cairo::RadialGradient::new(cx - disc_r * 0.22, cy - disc_r * 0.28, disc_r * 0.05, cx, cy, disc_r);
+    let vinyl = cairo::RadialGradient::new(
+        cx - disc_r * 0.22,
+        cy - disc_r * 0.28,
+        disc_r * 0.05,
+        cx,
+        cy,
+        disc_r,
+    );
     vinyl.add_color_stop_rgba(0.0, 0.16, 0.16, 0.18, 1.0);
     vinyl.add_color_stop_rgba(0.55, 0.075, 0.075, 0.085, 1.0);
     vinyl.add_color_stop_rgba(1.0, 0.025, 0.025, 0.03, 1.0);
@@ -464,7 +541,7 @@ fn draw(area: &DrawingArea, cr: &cairo::Context, width: i32, height: i32, state:
         let fraction = 0.39 + (index as f64 / 18.0) * 0.59;
         let radius = disc_r * fraction;
         let alpha = if index % 2 == 0 { 0.055 } else { 0.03 };
-        cr.set_source_rgba(1.0, 1.0, 1.0, if state.playing { alpha } else { alpha * 0.6 });
+        cr.set_source_rgba(1.0, 1.0, 1.0, if playing { alpha } else { alpha * 0.6 });
         cr.set_line_width(0.7);
         cr.arc(cx, cy, radius, 0.0, TAU);
         cr.stroke().ok();
@@ -478,6 +555,40 @@ fn draw(area: &DrawingArea, cr: &cairo::Context, width: i32, height: i32, state:
     cr.set_source_rgba(1.0, 1.0, 1.0, 0.035);
     cr.arc(cx, cy, disc_r * 0.78, 0.45, 0.95);
     cr.stroke().ok();
+}
+
+fn draw(
+    area: &DrawingArea,
+    cr: &cairo::Context,
+    width: i32,
+    height: i32,
+    state: &mut TurntableState,
+) {
+    let w = f64::from(width);
+    let h = f64::from(height);
+    if w < 80.0 || h < 80.0 {
+        return;
+    }
+
+    let accent = Color::from_gdk(area.color());
+    let light = prefers_light(area.upcast_ref());
+    cr.set_line_join(cairo::LineJoin::Round);
+    cr.set_line_cap(cairo::LineCap::Round);
+
+    // ----- vinyl -----
+    // The record body (gradients, grooves, sheen) is expensive at fullscreen
+    // sizes and does not rotate, so it is cached in an offscreen surface and
+    // blitted each frame; only the label and highlight dot are redrawn.
+    let (cx, cy, disc_r) = platter(w, h);
+    let playing = state.playing;
+    let has_track = state.has_track;
+    let key = LayerKey::new(width, height, light, playing, has_track, accent);
+    if let Some(surface) = cached_layer(&mut state.vinyl, key.clone(), |scratch| {
+        draw_vinyl_body(scratch, cx, cy, disc_r, light, playing);
+    }) {
+        cr.set_source_surface(&surface, 0.0, 0.0).ok();
+        cr.paint().ok();
+    }
 
     // A rotating highlight dot makes the spin visible even without artwork.
     let dot_angle = state.angle - 0.6;
@@ -553,10 +664,33 @@ fn draw(area: &DrawingArea, cr: &cairo::Context, width: i32, height: i32, state:
     cr.fill().ok();
 
     // ----- tonearm -----
+    // Static apart from `has_track`, so it gets its own cached layer, painted
+    // above the rotating label.
+    if let Some(surface) = cached_layer(&mut state.arm, key, |arm| {
+        draw_tonearm(arm, w, h, cx, cy, disc_r, light, accent, has_track);
+    }) {
+        cr.set_source_surface(&surface, 0.0, 0.0).ok();
+        cr.paint().ok();
+    }
+}
+
+/// Paints the tonearm: stand-off, tube, and headshell.
+#[allow(clippy::too_many_arguments)]
+fn draw_tonearm(
+    cr: &cairo::Context,
+    w: f64,
+    h: f64,
+    cx: f64,
+    cy: f64,
+    disc_r: f64,
+    light: bool,
+    accent: Color,
+    has_track: bool,
+) {
     // The stand-off hugs the record's edge so the right side of the panel
     // stays free, and the arm reaches deep across the vinyl.
     let (pivot_x, pivot_y, s) = tonearm(w, h);
-    let (tip_x, tip_y) = if state.has_track {
+    let (tip_x, tip_y) = if has_track {
         // Needle resting on the grooves, aligned with the pivot.
         let dx = pivot_x - cx;
         let dy = pivot_y - cy;
