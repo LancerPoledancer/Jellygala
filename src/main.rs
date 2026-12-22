@@ -7,7 +7,6 @@ mod queue;
 mod skin;
 #[cfg(test)]
 mod tests;
-mod theme;
 mod ui;
 
 use std::rc::Rc;

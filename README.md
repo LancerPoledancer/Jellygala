@@ -8,7 +8,7 @@ A music player for [Jellyfin](https://jellyfin.org), built with Rust, GTK4, and 
 - **Browse** — artists → albums → tracks, with album cover art loaded lazily and cached in memory.
 - **Queue** — click a track to queue its whole album; right-click offers *Play next* / *Add to queue*. A slide-over panel lists upcoming tracks with click-to-jump, per-row remove, and clear-upcoming.
 - **Transport** — play/pause, seek slider, elapsed/total time, shuffle, repeat (off / all / one), and a volume slider. Shuffle keeps the current track and restores the saved order when disabled; previous restarts the track after 3 seconds.
-- **Appearance** — Light, Dark, or Follow-system themes, plus hot-swappable skins: the built-in *Gala* skin (Valve *Deadlock*-inspired art-deco noir, light and dark), and your own under `~/.config/jellygala/skins/<id>/`. Skin and theme changes apply instantly and persist.
+- **Appearance** — hot-swappable skins: the built-in *Gala Dark* and *Gala Light* skins (Valve *Deadlock*-inspired art-deco noir), and your own under `~/.config/jellygala/skins/<id>/`. Skin changes apply instantly and persist.
 
 ## Requirements
 
@@ -36,10 +36,10 @@ Or run directly with `cargo run`.
 1. Enter the server URL (for example `http://localhost:8096`), username, and password, then click **Log in**.
 2. Pick an artist, then an album — clicking a track queues the album and starts playback. Right-click a track for *Play next* / *Add to queue*.
 3. Use the bottom bar to pause/resume, seek, shuffle, cycle repeat, adjust volume, and open the queue panel.
-4. The appearance menu switches theme mode (light/dark/system) and skin at runtime; skins reload live while you edit them.
+4. The settings menu switches skins at runtime; skins reload live while you edit them.
 5. Click **Log out** to clear the saved session.
 
-Preferences live in `~/.config/jellygala/settings.toml` (skin, theme, volume); the session in `session.toml` beside it.
+Preferences live in `~/.config/jellygala/settings.toml` (skin, volume); the session in `session.toml` beside it.
 
 ### Skins
 
@@ -49,7 +49,7 @@ A skin is a directory under `assets/skins/` (embedded in the binary) or `~/.conf
 2. the active skin's `style.css` — colors, typography, imagery
 3. `~/.config/jellygala/custom.css` — your overrides, always loaded last
 
-A skin's CSS should express its chrome through the one 9-slice `border-image` contract the base layout expects; see `assets/skins/gala/style.css` for a complete example, and `tools/make_ui_assets.py` for the generator behind its PNG assets.
+A skin's CSS should express its chrome through the one 9-slice `border-image` contract the base layout expects; see `assets/skins/gala-dark/style.css` for a complete example, and `tools/make_ui_assets.py` for the generator behind its PNG assets. A skin owns its whole look, including whether it is dark or light: *Gala Light* is the same design in a parchment palette.
 
 ## AppImage
 
@@ -78,7 +78,6 @@ src/
   queue.rs                — queue model, shuffle & repeat modes
   player.rs               — GStreamer playbin3 wrapper (headers, play/pause, seek)
   playback_controller.rs  — transport state shared between UI and player
-  theme.rs                — light/dark/system theme mode, native color scheme
   skin.rs                 — skin manager, staging, live reload
   assets.rs               — embedded built-in skins (include_bytes!)
   jellyfin/
@@ -106,9 +105,10 @@ src/
   tests.rs                — mock-server integration tests
 assets/
   base.css                — structural stylesheet (first layer)
-  skins/gala/             — built-in Gala skin: style.css, skin.toml, fonts, PNGs
+  skins/gala-dark/        — built-in Gala Dark skin: style.css, skin.toml, fonts, PNGs
+  skins/gala-light/       — built-in Gala Light skin: the parchment palette
 tools/
-  make_ui_assets.py       — generator for the Gala skin's PNG assets
+  make_ui_assets.py       — generator for the Gala skins' PNG assets
 packaging/
   build-appimage.sh        — AppImage build script
   AppRun                  — AppImage entrypoint

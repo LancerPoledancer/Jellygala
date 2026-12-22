@@ -36,12 +36,7 @@ fn error_page(message: &str, on_logout: Rc<dyn Fn()>) -> GtkBox {
 }
 
 fn apply_sigil(image: &Image, state: &crate::skin::SkinState) {
-    let path = if state.theme.is_dark() {
-        state.skin.dir.join("ui/sigil.png")
-    } else {
-        state.skin.dir.join("ui/sigil-light.png")
-    };
-    set_sigil(image, &path);
+    set_sigil(image, &state.skin.dir.join("ui/sigil.png"));
 }
 
 /// How many entries the search suggestion dropdown shows at most.

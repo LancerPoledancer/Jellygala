@@ -22,53 +22,62 @@ struct BuiltinSkin {
     files: &'static [(&'static str, &'static [u8])],
 }
 
-const BUILTIN_SKINS: &[BuiltinSkin] = &[
-    BuiltinSkin {
-        id: "gala",
-        files: &[
-            (
-                "skin.toml",
-                include_bytes!("../assets/skins/gala/skin.toml"),
-            ),
-            (
-                "style.css",
-                include_bytes!("../assets/skins/gala/style.css"),
-            ),
-            (
-                "ui/frame-dark.png",
-                include_bytes!("../assets/skins/gala/ui/frame-dark.png"),
-            ),
-            (
-                "ui/frame-light.png",
-                include_bytes!("../assets/skins/gala/ui/frame-light.png"),
-            ),
-            (
-                "ui/sigil.png",
-                include_bytes!("../assets/skins/gala/ui/sigil.png"),
-            ),
-            (
-                "ui/sigil-light.png",
-                include_bytes!("../assets/skins/gala/ui/sigil-light.png"),
-            ),
-            (
-                "fonts/PlayfairDisplay.ttf",
-                include_bytes!("../assets/skins/gala/fonts/PlayfairDisplay.ttf"),
-            ),
-            (
-                "fonts/JosefinSans.ttf",
-                include_bytes!("../assets/skins/gala/fonts/JosefinSans.ttf"),
-            ),
-            (
-                "fonts/OFL-PlayfairDisplay.txt",
-                include_bytes!("../assets/skins/gala/fonts/OFL-PlayfairDisplay.txt"),
-            ),
-            (
-                "fonts/OFL-JosefinSans.txt",
-                include_bytes!("../assets/skins/gala/fonts/OFL-JosefinSans.txt"),
-            ),
-        ],
-    },
-];
+/// One built-in Gala skin: manifest, stylesheet, UI images, and fonts.
+macro_rules! gala_skin {
+    ($id:literal) => {
+        BuiltinSkin {
+            id: $id,
+            files: &[
+                (
+                    "skin.toml",
+                    include_bytes!(concat!("../assets/skins/", $id, "/skin.toml")),
+                ),
+                (
+                    "style.css",
+                    include_bytes!(concat!("../assets/skins/", $id, "/style.css")),
+                ),
+                (
+                    "ui/frame.png",
+                    include_bytes!(concat!("../assets/skins/", $id, "/ui/frame.png")),
+                ),
+                (
+                    "ui/sigil.png",
+                    include_bytes!(concat!("../assets/skins/", $id, "/ui/sigil.png")),
+                ),
+                (
+                    "fonts/PlayfairDisplay.ttf",
+                    include_bytes!(concat!(
+                        "../assets/skins/",
+                        $id,
+                        "/fonts/PlayfairDisplay.ttf"
+                    )),
+                ),
+                (
+                    "fonts/JosefinSans.ttf",
+                    include_bytes!(concat!("../assets/skins/", $id, "/fonts/JosefinSans.ttf")),
+                ),
+                (
+                    "fonts/OFL-PlayfairDisplay.txt",
+                    include_bytes!(concat!(
+                        "../assets/skins/",
+                        $id,
+                        "/fonts/OFL-PlayfairDisplay.txt"
+                    )),
+                ),
+                (
+                    "fonts/OFL-JosefinSans.txt",
+                    include_bytes!(concat!(
+                        "../assets/skins/",
+                        $id,
+                        "/fonts/OFL-JosefinSans.txt"
+                    )),
+                ),
+            ],
+        }
+    };
+}
+
+const BUILTIN_SKINS: &[BuiltinSkin] = &[gala_skin!("gala-dark"), gala_skin!("gala-light")];
 
 /// Filenames of the bundled skins, in display order.
 pub fn builtin_ids() -> Vec<&'static str> {

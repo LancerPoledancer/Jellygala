@@ -4,7 +4,6 @@ use std::rc::{Rc, Weak};
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, CheckButton, Label, Orientation, Popover};
 
-use crate::config::ThemeMode;
 use crate::skin::{SkinManager, SkinState};
 
 /// Header button that opens the settings menu: appearance, account, and any
@@ -13,15 +12,14 @@ use crate::skin::{SkinManager, SkinState};
 /// To add a setting: append a `heading(...)` + widgets block inside
 /// [`SettingsMenu::build`], separated from the previous group with `rule()`.
 /// Widgets that reflect live state should be plain `CheckButton`s named
-/// `skin-<id>` / `theme-<slug>` so `sync_checks` can keep them in sync, or be
-/// rebuilt by extending the `rebuild` condition in [`SettingsMenu::refresh`].
+/// `skin-<id>` so `sync_checks` can keep them in sync, or be rebuilt by
+/// extending the `rebuild` condition in [`SettingsMenu::refresh`].
 pub struct SettingsMenu {
     pub button: Button,
     content: GtkBox,
     manager: Weak<SkinManager>,
     on_logout: Rc<dyn Fn()>,
     built_skins: RefCell<Vec<String>>,
-    built_theme: Cell<Option<ThemeMode>>,
     updating: Rc<Cell<bool>>,
 }
 
@@ -51,15 +49,13 @@ impl SettingsMenu {
             manager: Rc::downgrade(manager),
             on_logout,
             built_skins: RefCell::new(Vec::new()),
-            built_theme: Cell::new(None),
             updating: Rc::new(Cell::new(false)),
         })
     }
 
     pub fn refresh(&self, state: &SkinState) {
         let ids: Vec<String> = state.skins.iter().map(|skin| skin.id.clone()).collect();
-        let rebuild =
-            *self.built_skins.borrow() != ids || self.built_theme.get() != Some(state.mode);
+        let rebuild = *self.built_skins.borrow() != ids;
         if rebuild {
             self.build(state);
         } else {
@@ -77,16 +73,6 @@ impl SettingsMenu {
                 if let Some(id) = name.strip_prefix("skin-") {
                     if !id.is_empty() {
                         check.set_active(id == state.skin.id);
-                    }
-                } else if let Some(mode) = name.strip_prefix("theme-") {
-                    let mode = match mode {
-                        "light" => Some(ThemeMode::Light),
-                        "dark" => Some(ThemeMode::Dark),
-                        "system" => Some(ThemeMode::System),
-                        _ => None,
-                    };
-                    if let Some(mode) = mode {
-                        check.set_active(mode == state.mode);
                     }
                 }
             }
@@ -140,38 +126,6 @@ impl SettingsMenu {
         }
 
         self.content.append(&rule());
-        self.content.append(&heading("Theme"));
-
-        let mut group: Option<CheckButton> = None;
-        for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::System] {
-            let check = CheckButton::with_label(mode.label());
-            check.add_css_class("jg-menu-check");
-            let slug = match mode {
-                ThemeMode::Light => "light",
-                ThemeMode::Dark => "dark",
-                ThemeMode::System => "system",
-            };
-            check.set_widget_name(&format!("theme-{slug}"));
-            if let Some(first) = &group {
-                check.set_group(Some(first));
-            } else {
-                group = Some(check.clone());
-            }
-            check.set_active(mode == state.mode);
-            let manager = self.manager.clone();
-            let updating = self.updating.clone();
-            check.connect_toggled(move |check| {
-                if updating.get() || !check.is_active() {
-                    return;
-                }
-                if let Some(manager) = manager.upgrade() {
-                    manager.set_theme(mode);
-                }
-            });
-            self.content.append(&check);
-        }
-
-        self.content.append(&rule());
 
         let reload = Button::with_label("Reload skin");
         reload.add_css_class("jg-menu-item");
@@ -211,7 +165,6 @@ impl SettingsMenu {
         self.content.append(&logout);
 
         *self.built_skins.borrow_mut() = state.skins.iter().map(|skin| skin.id.clone()).collect();
-        self.built_theme.set(Some(state.mode));
         self.updating.set(false);
     }
 }

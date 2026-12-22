@@ -11,6 +11,8 @@ use std::f64::consts::TAU;
 use gtk4::prelude::*;
 use gtk4::{cairo, gdk, Align, DrawingArea, Overlay, Scale};
 
+use crate::ui::prefers_light;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SigilKind {
     Seek,
@@ -131,20 +133,6 @@ impl Color {
 
 fn set_color(cr: &cairo::Context, color: Color) {
     cr.set_source_rgba(color.r, color.g, color.b, color.a);
-}
-
-fn prefers_light(widget: &gtk4::Widget) -> bool {
-    let mut current = Some(widget.clone());
-    while let Some(node) = current {
-        if node.has_css_class("jg-theme-light") {
-            return true;
-        }
-        if node.has_css_class("jg-theme-dark") {
-            return false;
-        }
-        current = node.parent();
-    }
-    false
 }
 
 fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, width: f64, height: f64, radius: f64) {

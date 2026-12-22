@@ -693,37 +693,32 @@ fn session_file_is_private_and_round_trips() {
 
     // Settings live in the same config dir, so round-trip them here too.
     let defaults = config::load_settings();
-    assert_eq!(defaults.skin, "gala");
-    assert_eq!(defaults.theme, config::ThemeMode::System);
+    assert_eq!(defaults.skin, "gala-dark");
     assert!((defaults.volume - 1.0).abs() < f64::EPSILON);
 
     let settings = config::Settings {
         skin: "aurora".to_string(),
-        theme: config::ThemeMode::Dark,
         volume: 0.37,
     };
     config::save_settings(&settings).expect("save settings");
     let loaded = config::load_settings();
     assert_eq!(loaded.skin, "aurora");
-    assert_eq!(loaded.theme, config::ThemeMode::Dark);
     assert!((loaded.volume - 0.37).abs() < 1e-9);
 
     // Out-of-range values are clamped rather than trusted.
     config::save_settings(&config::Settings {
         skin: "  ".to_string(),
-        theme: config::ThemeMode::Light,
         volume: 4.0,
     })
     .expect("save settings");
     let loaded = config::load_settings();
-    assert_eq!(loaded.skin, "gala");
+    assert_eq!(loaded.skin, "gala-dark");
     assert!((loaded.volume - 1.0).abs() < f64::EPSILON);
 
     let settings_path = temp_dir.join("jellygala").join("settings.toml");
     std::fs::write(&settings_path, "not toml at all").expect("corrupt settings");
     let loaded = config::load_settings();
-    assert_eq!(loaded.skin, "gala");
-    assert_eq!(loaded.theme, config::ThemeMode::System);
+    assert_eq!(loaded.skin, "gala-dark");
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

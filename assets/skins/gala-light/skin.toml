@@ -1,0 +1,12 @@
+id = "gala-light"
+name = "Gala Light"
+description = "An aged-paper archive: the same occult deco in ink on parchment."
+author = "Jellygala"
+fonts = ["fonts/PlayfairDisplay.ttf", "fonts/JosefinSans.ttf"]
+
+[background]
+kind = "sunburst"
+base = "#e8dfc9"
+line = "#a4916a"
+glow = "#c9a45c"
+ring = "#c3b491"

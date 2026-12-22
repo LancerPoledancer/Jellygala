@@ -54,30 +54,6 @@ window.jg-window {
   font-size: 14px;
 }
 
-window.jg-window.jg-theme-light {
-  --jg-bg: #f1f3f7;
-  --jg-panel: #ffffff;
-  --jg-panel-raised: #f6f8fb;
-  --jg-sunken: #e7ebf2;
-  --jg-line: #d5dbe5;
-  --jg-line-strong: #b6bfcd;
-  --jg-text: #151b24;
-  --jg-soft: #3f4959;
-  --jg-muted: #5f6b7d;
-  --jg-accent: #2f6bd8;
-  --jg-accent-strong: #1c4fae;
-  --jg-accent-wash: rgba(47, 107, 216, 0.12);
-  --jg-accent-ink: #ffffff;
-  --jg-sigil: #a9681f;
-  --jg-danger: #b02a37;
-  --jg-success: #1f7a5c;
-  --jg-control-bg: rgba(20, 28, 40, 0.08);
-  --jg-control-bg-hover: rgba(20, 28, 40, 0.15);
-  --jg-control-bg-active: rgba(20, 28, 40, 0.22);
-  --jg-control-fg: #4c5667;
-  --jg-control-close-hover: #b02a37;
-  --jg-control-close-fg: #ffffff;
-}
 
 /* ---------- Shell ---------- */
 
@@ -904,8 +880,7 @@ scrollbar.vertical > range > trough {
 /* Full-bleed turntable: the record runs edge to edge, so the framed panel
  * treatment (border image, background, padding) is dropped for this surface.
  * The doubled class out-ranks any skin's own .jg-panel rules. */
-.jg-panel.jg-turntable-panel,
-.jg-theme-light .jg-panel.jg-turntable-panel {
+.jg-panel.jg-turntable-panel {
   padding: 0;
   border: none;
   border-image: none;

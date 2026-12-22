@@ -32,11 +32,7 @@ where
     let sigil = Image::new();
     sigil.add_css_class("jg-login-sigil");
     sigil.set_halign(Align::Center);
-    let sigil_path = if state.theme.is_dark() {
-        state.skin.dir.join("ui/sigil.png")
-    } else {
-        state.skin.dir.join("ui/sigil-light.png")
-    };
+    let sigil_path = state.skin.dir.join("ui/sigil.png");
     if sigil_path.is_file() {
         sigil.set_from_file(Some(&sigil_path));
     } else {

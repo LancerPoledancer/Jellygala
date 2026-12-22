@@ -20,6 +20,7 @@ use std::future::Future;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+use gtk4::prelude::*;
 use tokio::runtime::Runtime;
 
 /// Callback used to surface errors in the shell's banner.
@@ -27,6 +28,17 @@ pub type Notice = Rc<dyn Fn(Option<&str>)>;
 
 /// Re-export the snapshots module's SnapshotBus for use in other modules.
 pub use snapshots::SnapshotBus;
+
+/// Whether the widget sits on a light surface, inferred from the inherited CSS
+/// text colour (dark text implies a light surface). Custom-drawn widgets can
+/// only read `color` from the stylesheet, so this is how they adapt to a skin.
+pub fn prefers_light(widget: &gtk4::Widget) -> bool {
+    let color = widget.color();
+    let luminance = 0.2126 * f64::from(color.red())
+        + 0.7152 * f64::from(color.green())
+        + 0.0722 * f64::from(color.blue());
+    luminance < 0.5
+}
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 

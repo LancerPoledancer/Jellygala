@@ -1,0 +1,12 @@
+id = "gala-dark"
+name = "Gala Dark"
+description = "Brass rules over smoked lacquer. Occult art deco for the night."
+author = "Jellygala"
+fonts = ["fonts/PlayfairDisplay.ttf", "fonts/JosefinSans.ttf"]
+
+[background]
+kind = "sunburst"
+base = "#0a0f12"
+line = "#c9a45c"
+glow = "#d98a4f"
+ring = "#35585a"

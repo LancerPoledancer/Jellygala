@@ -19,39 +19,17 @@ pub struct Session {
     pub username: String,
 }
 
-/// Which theme variant a skin should render.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum ThemeMode {
-    Light,
-    Dark,
-    #[default]
-    System,
-}
-
-impl ThemeMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Light => "Light",
-            Self::Dark => "Dark",
-            Self::System => "Follow system",
-        }
-    }
-}
-
 /// Look and feel preferences, persisted at `~/.config/jellygala/settings.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_skin")]
     pub skin: String,
-    #[serde(default)]
-    pub theme: ThemeMode,
     #[serde(default = "default_volume")]
     pub volume: f64,
 }
 
 fn default_skin() -> String {
-    "gala".to_string()
+    "gala-dark".to_string()
 }
 
 fn default_volume() -> f64 {
@@ -62,7 +40,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             skin: default_skin(),
-            theme: ThemeMode::default(),
             volume: default_volume(),
         }
     }

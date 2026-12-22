@@ -1,9 +1,8 @@
 /*
- * Gala.
+ * Gala Light.
  *
- * Brass rules over smoked lacquer in the dark, and an aged-paper archive in
- * the light. The visual language is 1920s occult deco: cut corners, double
- * rules, high-contrast display type, and one brass accent.
+ * An aged-paper archive: the same occult deco rules in ink on parchment.
+ * The dark base below is overridden by the light palette at the end.
  */
 
 window.jg-window {
@@ -33,32 +32,9 @@ window.jg-window {
   --jg-font-body: "Cantarell", "Noto Sans", sans-serif;
   --jg-display-tracking: 0.01em;
   --jg-label-spacing: 0.16em;
-  --jg-frame: url("ui/frame-dark.png");
+  --jg-frame: url("ui/frame.png");
   --jg-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
 }
-
-window.jg-window.jg-theme-light {
-  --jg-bg: #e8dfc9;
-  --jg-panel: #f4eddc;
-  --jg-panel-raised: #fbf5e7;
-  --jg-sunken: #ddd2b7;
-  --jg-line: #c3b491;
-  --jg-line-strong: #a4916a;
-  --jg-text: #1d1a14;
-  --jg-soft: #4b4436;
-  --jg-muted: #736a57;
-  --jg-accent: #7d5f28;
-  --jg-accent-strong: #6a4f1f;
-  --jg-accent-wash: rgba(125, 95, 40, 0.12);
-  --jg-accent-ink: #fbf5e7;
-  --jg-sigil: #b06a1c;
-  --jg-danger: #8c2f39;
-  --jg-success: #2f6f5e;
-  --jg-frame: url("ui/frame-light.png");
-  --jg-shadow: 0 16px 40px rgba(58, 44, 18, 0.22);
-}
-
-/* ---------- Shell ---------- */
 
 headerbar.jg-header {
   min-height: 52px;
@@ -66,17 +42,10 @@ headerbar.jg-header {
   border-bottom: 1px solid rgba(201, 164, 92, 0.32);
 }
 
-.jg-theme-light headerbar.jg-header {
-  background-image: linear-gradient(to bottom, #f6efdf, #e8dfc9);
-  border-bottom: 1px solid rgba(125, 95, 40, 0.32);
-}
-
 .jg-sigil {
   -gtk-icon-size: 28px;
 }
 
-/* Palette for the Cairo-painted sliders. Custom drawing can only read the
- * CSS `color`, so each rail gets its hue here rather than in Rust. */
 .jg-sigil-volume {
   color: #c294f5;
 }
@@ -97,8 +66,6 @@ headerbar.jg-header {
   color: var(--jg-muted);
 }
 
-/* ---------- Panels ---------- */
-
 .jg-panel {
   background-image:
     radial-gradient(ellipse at 50% -30%, rgba(201, 164, 92, 0.10), transparent 62%),
@@ -106,15 +73,6 @@ headerbar.jg-header {
   box-shadow:
     var(--jg-shadow),
     inset 0 1px 0 rgba(201, 164, 92, 0.10);
-}
-
-.jg-theme-light .jg-panel {
-  background-image:
-    radial-gradient(ellipse at 50% -30%, rgba(125, 95, 40, 0.10), transparent 62%),
-    linear-gradient(to bottom, #f7f1e2, #efe6d1);
-  box-shadow:
-    var(--jg-shadow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
 .jg-panel-title {
@@ -129,20 +87,10 @@ headerbar.jg-header {
   background-color: rgba(201, 164, 92, 0.28);
 }
 
-.jg-theme-light .jg-rule {
-  background-color: rgba(125, 95, 40, 0.28);
-}
-
-/* ---------- Rows ---------- */
-
 .jg-list > row.jg-row {
   border-radius: 2px;
   margin: 0 2px;
   border-bottom: 1px solid rgba(33, 55, 57, 0.55);
-}
-
-.jg-theme-light .jg-list > row.jg-row {
-  border-bottom-color: rgba(195, 180, 145, 0.55);
 }
 
 .jg-list > row.jg-row:last-child {
@@ -179,12 +127,6 @@ headerbar.jg-header {
   color: var(--jg-accent-strong);
 }
 
-.jg-theme-light .jg-now-playing .jg-row-title {
-  color: var(--jg-accent);
-}
-
-/* ---------- Album header ---------- */
-
 .jg-cover {
   border: 1px solid var(--jg-accent);
   border-radius: 2px;
@@ -193,14 +135,6 @@ headerbar.jg-header {
     0 0 0 4px rgba(201, 164, 92, 0.12),
     0 6px 18px rgba(0, 0, 0, 0.45);
 }
-
-.jg-theme-light .jg-cover {
-  box-shadow:
-    0 0 0 4px rgba(125, 95, 40, 0.10),
-    0 6px 18px rgba(58, 44, 18, 0.22);
-}
-
-/* ---------- Buttons ---------- */
 
 button.jg-btn {
   min-height: 28px;
@@ -230,12 +164,6 @@ button.jg-btn.jg-btn-primary {
 
 button.jg-btn.jg-btn-primary:hover {
   background-image: linear-gradient(to bottom, #e8c98f, #c6a05a);
-}
-
-.jg-theme-light button.jg-btn.jg-btn-primary {
-  background-image: linear-gradient(to bottom, #8d6c31, #6f5222);
-  border-color: #5c441c;
-  color: #fbf5e7;
 }
 
 button.jg-icon-btn {
@@ -275,14 +203,6 @@ button.jg-play:hover {
     0 0 24px rgba(201, 164, 92, 0.4);
 }
 
-.jg-theme-light button.jg-play {
-  background-image: linear-gradient(to bottom, #8d6c31, #6f5222);
-  border-color: #5c441c;
-  color: #fbf5e7;
-}
-
-/* ---------- Transport ---------- */
-
 .jg-transport {
   background-image:
     radial-gradient(ellipse at 50% 0%, rgba(201, 164, 92, 0.10), transparent 60%),
@@ -290,13 +210,6 @@ button.jg-play:hover {
   border-top: 1px solid rgba(201, 164, 92, 0.4);
   box-shadow: inset 0 1px 0 rgba(201, 164, 92, 0.12);
   padding: 10px 16px 12px 16px;
-}
-
-.jg-theme-light .jg-transport {
-  background-image:
-    radial-gradient(ellipse at 50% 0%, rgba(125, 95, 40, 0.10), transparent 60%),
-    linear-gradient(to bottom, #f6efdf, #e8dfc9);
-  border-top-color: rgba(125, 95, 40, 0.4);
 }
 
 .jg-transport-title {
@@ -327,21 +240,12 @@ button.jg-play:hover {
   box-shadow: 0 0 0 3px rgba(201, 164, 92, 0.12);
 }
 
-/* ---------- Queue: a ledger ---------- */
-
 .jg-queue-panel {
   border-left: 3px solid var(--jg-accent);
   background-image:
     linear-gradient(to right, rgba(201, 164, 92, 0.08), transparent 12px),
     linear-gradient(to bottom, #0d181b, #080e10);
   box-shadow: -24px 0 60px rgba(0, 0, 0, 0.55);
-}
-
-.jg-theme-light .jg-queue-panel {
-  background-image:
-    linear-gradient(to right, rgba(125, 95, 40, 0.10), transparent 12px),
-    repeating-linear-gradient(to bottom, #f6efe0, #f6efe0 31px, #eadfc6 32px);
-  box-shadow: -24px 0 48px rgba(58, 44, 18, 0.30);
 }
 
 .jg-queue-heading {
@@ -359,15 +263,6 @@ button.jg-play:hover {
 .jg-queue-row {
   border-radius: 1px;
   border-bottom: 1px solid rgba(33, 55, 57, 0.7);
-}
-
-.jg-theme-light .jg-queue-row {
-  border-bottom-color: rgba(195, 180, 145, 0.7);
-}
-
-.jg-theme-light .jg-queue-row:hover,
-.jg-theme-light .jg-queue-row.jg-now-playing {
-  background-color: rgba(125, 95, 40, 0.10);
 }
 
 .jg-queue-number {
@@ -410,22 +305,11 @@ button.jg-queue-remove:hover {
   padding: 10px 16px 16px 16px;
 }
 
-.jg-theme-light .jg-queue-footer {
-  border-top-color: rgba(125, 95, 40, 0.28);
-}
-
-/* ---------- Menus ---------- */
-
 popover.jg-menu {
   background-color: #0d181b;
   border: 1px solid var(--jg-line-strong);
   border-radius: 2px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
-}
-
-.jg-theme-light popover.jg-menu {
-  background-color: #f7f1e2;
-  box-shadow: 0 16px 40px rgba(58, 44, 18, 0.28);
 }
 
 popover.jg-menu button.jg-menu-item {
@@ -449,8 +333,6 @@ popover.jg-menu checkbutton.jg-menu-check {
   border-radius: 1px;
 }
 
-/* ---------- Login ---------- */
-
 .jg-card {
   background-image:
     radial-gradient(ellipse at 50% -10%, rgba(201, 164, 92, 0.12), transparent 60%),
@@ -458,15 +340,6 @@ popover.jg-menu checkbutton.jg-menu-check {
   box-shadow:
     0 40px 90px rgba(0, 0, 0, 0.6),
     inset 0 1px 0 rgba(201, 164, 92, 0.12);
-}
-
-.jg-theme-light .jg-card {
-  background-image:
-    radial-gradient(ellipse at 50% -10%, rgba(125, 95, 40, 0.12), transparent 60%),
-    linear-gradient(to bottom, #faf4e6, #f0e6d0);
-  box-shadow:
-    0 36px 70px rgba(58, 44, 18, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.6);
 }
 
 .jg-login-title {
@@ -486,10 +359,6 @@ popover.jg-menu checkbutton.jg-menu-check {
   background-color: rgba(5, 10, 12, 0.7);
 }
 
-.jg-theme-light .jg-field {
-  background-color: rgba(255, 251, 240, 0.85);
-}
-
 .jg-field:focus-within,
 .jg-field:focus {
   border-color: var(--jg-accent);
@@ -501,8 +370,6 @@ popover.jg-menu checkbutton.jg-menu-check {
   font-size: 10px;
   letter-spacing: 0.08em;
 }
-
-/* ---------- Misc ---------- */
 
 .jg-empty {
   font-family: var(--jg-font-label);
@@ -517,12 +384,6 @@ popover.jg-menu checkbutton.jg-menu-check {
   background-color: rgba(3, 6, 7, 0.62);
 }
 
-.jg-theme-light .jg-scrim {
-  background-color: rgba(48, 36, 12, 0.35);
-}
-
-/* ---------- Sidebar: a grimoire index ---------- */
-
 .jg-sidebar {
   background-image:
     radial-gradient(ellipse at 15% -10%, rgba(201, 164, 92, 0.10), transparent 55%),
@@ -530,14 +391,6 @@ popover.jg-menu checkbutton.jg-menu-check {
   border-right: 1px solid rgba(201, 164, 92, 0.34);
   box-shadow: inset -14px 0 28px rgba(0, 0, 0, 0.5);
   padding: 6px 10px 10px 10px;
-}
-
-.jg-theme-light .jg-sidebar {
-  background-image:
-    radial-gradient(ellipse at 15% -10%, rgba(176, 106, 28, 0.10), transparent 55%),
-    linear-gradient(to bottom, #f4eddc, #e8dfc9);
-  border-right: 1px solid rgba(125, 95, 40, 0.34);
-  box-shadow: inset -14px 0 28px rgba(120, 96, 58, 0.12);
 }
 
 entry.jg-toolbar-search {
@@ -551,12 +404,6 @@ entry.jg-toolbar-search {
   letter-spacing: 0.04em;
 }
 
-.jg-theme-light entry.jg-toolbar-search {
-  border: 1px solid rgba(125, 95, 40, 0.32);
-  background-color: rgba(255, 255, 255, 0.42);
-  box-shadow: inset 0 1px 3px rgba(120, 96, 58, 0.18);
-}
-
 entry.jg-toolbar-search:focus-within,
 entry.jg-toolbar-search:focus {
   border-color: var(--jg-accent);
@@ -565,8 +412,6 @@ entry.jg-toolbar-search:focus {
     0 0 10px rgba(201, 164, 92, 0.2);
 }
 
-/* Suggestions share the search field's smoked lacquer instead of the
- * teal panel tone, so the dropdown reads as part of the toolbar. */
 popover.jg-search-popover {
   background-color: #0c0906;
   background-image: linear-gradient(
@@ -575,12 +420,6 @@ popover.jg-search-popover {
     transparent 45%
   );
   border-color: rgba(201, 164, 92, 0.30);
-}
-
-.jg-theme-light popover.jg-search-popover {
-  background-color: #f6efdf;
-  background-image: none;
-  border-color: rgba(125, 95, 40, 0.30);
 }
 
 .jg-sidebar-heading {
@@ -592,11 +431,6 @@ popover.jg-search-popover {
   margin: 14px 2px 3px 2px;
   padding-bottom: 3px;
   border-bottom: 1px solid rgba(201, 164, 92, 0.16);
-}
-
-.jg-theme-light .jg-sidebar-heading {
-  color: rgba(125, 95, 40, 0.85);
-  border-bottom-color: rgba(125, 95, 40, 0.18);
 }
 
 button.jg-nav-btn {
@@ -635,22 +469,11 @@ button.jg-nav-btn.active {
   color: var(--jg-accent-strong);
 }
 
-.jg-theme-light button.jg-nav-btn.active {
-  background-image: linear-gradient(
-    to right,
-    rgba(125, 95, 40, 0.16),
-    rgba(125, 95, 40, 0.03)
-  );
-  border-color: rgba(125, 95, 40, 0.4);
-  color: var(--jg-accent);
-}
-
 .jg-nav-icon {
   -gtk-icon-size: 15px;
   color: rgba(201, 164, 92, 0.72);
 }
 
-/* Text glyph: match the 15px symbolic icon box so rows line up. */
 .jg-nav-heart {
   font-size: 15px;
   min-width: 15px;
@@ -699,12 +522,6 @@ button.jg-heart-btn.active {
   color: var(--jg-accent-strong);
 }
 
-.jg-theme-light button.jg-heart-btn.active {
-  color: var(--jg-accent);
-}
-
-/* ---------- Transport: occult noir ---------- */
-
 .jg-transport {
   background-image:
     radial-gradient(ellipse at 50% 130%, rgba(217, 138, 79, 0.12), transparent 55%),
@@ -717,24 +534,12 @@ button.jg-heart-btn.active {
     0 -8px 30px rgba(0, 0, 0, 0.5);
 }
 
-.jg-theme-light .jg-transport {
-  background-image:
-    radial-gradient(ellipse at 50% 130%, rgba(176, 106, 28, 0.10), transparent 55%),
-    linear-gradient(to bottom, #f6efdf, #e6dcc4);
-  border-top-color: rgba(125, 95, 40, 0.55);
-  box-shadow: inset 0 1px 0 rgba(255, 250, 235, 0.6);
-}
-
 .jg-transport-title {
   font-family: var(--jg-font-display);
   font-size: 18px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: #ecdcb8;
-}
-
-.jg-theme-light .jg-transport-title {
-  color: #3b2c14;
 }
 
 .jg-transport-artist {
@@ -755,7 +560,6 @@ button.jg-heart-btn.active {
     0 0 18px rgba(201, 164, 92, 0.18);
 }
 
-/* Dark lacquer medallion with a brass ring for the master control. */
 .jg-transport button.jg-play {
   min-width: 46px;
   min-height: 46px;
@@ -778,13 +582,6 @@ button.jg-heart-btn.active {
     0 0 26px rgba(217, 138, 79, 0.55);
 }
 
-.jg-theme-light .jg-transport button.jg-play {
-  background-image: radial-gradient(circle at 50% 35%, #8d6c31, #5c441c 75%);
-  border-color: #f0d9a8;
-  color: #fbf5e7;
-}
-
-/* Chrome-less controls: just the glyph, a halo on hover, gilt when active. */
 .jg-transport button.jg-icon-btn {
   border-radius: 999px;
   border: none;
@@ -813,8 +610,6 @@ button.jg-heart-btn.active {
   );
 }
 
-/* ---------- Album cards: framed plates, no boxes ---------- */
-
 button.jg-album-card .jg-card-cover {
   border: 1px solid rgba(201, 164, 92, 0.18);
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
@@ -838,31 +633,13 @@ button.jg-album-card:hover .jg-card-title {
   color: var(--jg-accent-strong);
 }
 
-.jg-theme-light button.jg-album-card .jg-card-cover {
-  border-color: rgba(125, 95, 40, 0.25);
-  box-shadow: 0 8px 18px rgba(58, 44, 18, 0.18);
-}
-
-/* The glyphs themselves are plain images so they can be tuned here:
- * size via -gtk-icon-size, colour via the button's `color`, and optical
- * offsets via -gtk-icon-transform. */
 image.jg-window-glyph {
   -gtk-icon-size: 12px;
 }
 
-/* The dash sits a touch below the geometric centre, matching the reference. */
 image.jg-window-glyph-minimize {
   -gtk-icon-transform: translate(0, 1px);
 }
-
-/* ---------- Window controls: weapon, spirit, vitality ---------- */
-
-/*
- * The three controls borrow Deadlock's stat trinity, in HUD order:
- * close = weapon (amber), minimize = spirit (violet), maximize = vitality
- * (green). The standard ×/−/□ glyphs stay for recognisability; the sigil
- * reads through the lacquer disc, rune ring, and coloured glow.
- */
 
 button.jg-window-control {
   min-width: 24px;
@@ -953,4 +730,182 @@ button.jg-window-control-maximize:hover {
 
 button.jg-window-control-maximize:active {
   background-color: rgba(154, 201, 106, 0.3);
+}
+
+/* ---------- Light palette ---------- */
+
+window.jg-window {
+  --jg-bg: #e8dfc9;
+  --jg-panel: #f4eddc;
+  --jg-panel-raised: #fbf5e7;
+  --jg-sunken: #ddd2b7;
+  --jg-line: #c3b491;
+  --jg-line-strong: #a4916a;
+  --jg-text: #1d1a14;
+  --jg-soft: #4b4436;
+  --jg-muted: #736a57;
+  --jg-accent: #7d5f28;
+  --jg-accent-strong: #6a4f1f;
+  --jg-accent-wash: rgba(125, 95, 40, 0.12);
+  --jg-accent-ink: #fbf5e7;
+  --jg-sigil: #b06a1c;
+  --jg-danger: #8c2f39;
+  --jg-success: #2f6f5e;
+  --jg-frame: url("ui/frame.png");
+  --jg-shadow: 0 16px 40px rgba(58, 44, 18, 0.22);
+}
+
+headerbar.jg-header {
+  background-image: linear-gradient(to bottom, #f6efdf, #e8dfc9);
+  border-bottom: 1px solid rgba(125, 95, 40, 0.32);
+}
+
+.jg-panel {
+  background-image:
+    radial-gradient(ellipse at 50% -30%, rgba(125, 95, 40, 0.10), transparent 62%),
+    linear-gradient(to bottom, #f7f1e2, #efe6d1);
+  box-shadow:
+    var(--jg-shadow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.jg-rule {
+  background-color: rgba(125, 95, 40, 0.28);
+}
+
+.jg-list > row.jg-row {
+  border-bottom-color: rgba(195, 180, 145, 0.55);
+}
+
+.jg-now-playing .jg-row-title {
+  color: var(--jg-accent);
+}
+
+.jg-cover {
+  box-shadow:
+    0 0 0 4px rgba(125, 95, 40, 0.10),
+    0 6px 18px rgba(58, 44, 18, 0.22);
+}
+
+button.jg-btn.jg-btn-primary {
+  background-image: linear-gradient(to bottom, #8d6c31, #6f5222);
+  border-color: #5c441c;
+  color: #fbf5e7;
+}
+
+button.jg-play {
+  background-image: linear-gradient(to bottom, #8d6c31, #6f5222);
+  border-color: #5c441c;
+  color: #fbf5e7;
+}
+
+.jg-transport {
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(125, 95, 40, 0.10), transparent 60%),
+    linear-gradient(to bottom, #f6efdf, #e8dfc9);
+  border-top-color: rgba(125, 95, 40, 0.4);
+}
+
+.jg-queue-panel {
+  background-image:
+    linear-gradient(to right, rgba(125, 95, 40, 0.10), transparent 12px),
+    repeating-linear-gradient(to bottom, #f6efe0, #f6efe0 31px, #eadfc6 32px);
+  box-shadow: -24px 0 48px rgba(58, 44, 18, 0.30);
+}
+
+.jg-queue-row {
+  border-bottom-color: rgba(195, 180, 145, 0.7);
+}
+
+.jg-queue-row:hover,
+.jg-queue-row.jg-now-playing {
+  background-color: rgba(125, 95, 40, 0.10);
+}
+
+.jg-queue-footer {
+  border-top-color: rgba(125, 95, 40, 0.28);
+}
+
+popover.jg-menu {
+  background-color: #f7f1e2;
+  box-shadow: 0 16px 40px rgba(58, 44, 18, 0.28);
+}
+
+.jg-card {
+  background-image:
+    radial-gradient(ellipse at 50% -10%, rgba(125, 95, 40, 0.12), transparent 60%),
+    linear-gradient(to bottom, #faf4e6, #f0e6d0);
+  box-shadow:
+    0 36px 70px rgba(58, 44, 18, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+.jg-field {
+  background-color: rgba(255, 251, 240, 0.85);
+}
+
+.jg-scrim {
+  background-color: rgba(48, 36, 12, 0.35);
+}
+
+.jg-sidebar {
+  background-image:
+    radial-gradient(ellipse at 15% -10%, rgba(176, 106, 28, 0.10), transparent 55%),
+    linear-gradient(to bottom, #f4eddc, #e8dfc9);
+  border-right: 1px solid rgba(125, 95, 40, 0.34);
+  box-shadow: inset -14px 0 28px rgba(120, 96, 58, 0.12);
+}
+
+entry.jg-toolbar-search {
+  border: 1px solid rgba(125, 95, 40, 0.32);
+  background-color: rgba(255, 255, 255, 0.42);
+  box-shadow: inset 0 1px 3px rgba(120, 96, 58, 0.18);
+}
+
+popover.jg-search-popover {
+  background-color: #f6efdf;
+  background-image: none;
+  border-color: rgba(125, 95, 40, 0.30);
+}
+
+.jg-sidebar-heading {
+  color: rgba(125, 95, 40, 0.85);
+  border-bottom-color: rgba(125, 95, 40, 0.18);
+}
+
+button.jg-nav-btn.active {
+  background-image: linear-gradient(
+    to right,
+    rgba(125, 95, 40, 0.16),
+    rgba(125, 95, 40, 0.03)
+  );
+  border-color: rgba(125, 95, 40, 0.4);
+  color: var(--jg-accent);
+}
+
+button.jg-heart-btn.active {
+  color: var(--jg-accent);
+}
+
+.jg-transport {
+  background-image:
+    radial-gradient(ellipse at 50% 130%, rgba(176, 106, 28, 0.10), transparent 55%),
+    linear-gradient(to bottom, #f6efdf, #e6dcc4);
+  border-top-color: rgba(125, 95, 40, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 235, 0.6);
+}
+
+.jg-transport-title {
+  color: #3b2c14;
+}
+
+.jg-transport button.jg-play {
+  background-image: radial-gradient(circle at 50% 35%, #8d6c31, #5c441c 75%);
+  border-color: #f0d9a8;
+  color: #fbf5e7;
+}
+
+button.jg-album-card .jg-card-cover {
+  border-color: rgba(125, 95, 40, 0.25);
+  box-shadow: 0 8px 18px rgba(58, 44, 18, 0.18);
 }

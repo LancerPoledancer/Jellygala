@@ -23,10 +23,9 @@ use anyhow::{anyhow, bail, Context, Result};
 use gtk4::prelude::*;
 use serde::Deserialize;
 
-use crate::config::{self, Settings, ThemeMode};
-use crate::theme::{self, ResolvedTheme, SystemTheme};
+use crate::config::{self, Settings};
 
-pub const FALLBACK_SKIN: &str = "gala";
+pub const FALLBACK_SKIN: &str = "gala-dark";
 
 const SKIN_PROVIDER_PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1;
 const CUSTOM_PROVIDER_PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 2;
@@ -53,14 +52,6 @@ struct SkinManifest {
 struct BackgroundManifest {
     #[serde(default)]
     kind: String,
-    #[serde(default)]
-    dark: ColorManifest,
-    #[serde(default)]
-    light: ColorManifest,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-struct ColorManifest {
     base: Option<String>,
     line: Option<String>,
     glow: Option<String>,
@@ -130,40 +121,26 @@ pub struct BackgroundStyle {
     pub line: Rgb,
     pub glow: Rgb,
     pub ring: Rgb,
-    /// True in the dark variant; used for vignette tinting.
+    /// True when the background is dark; used for vignette tinting and the
+    /// native widget colour scheme.
     pub dark: bool,
 }
 
-#[derive(Debug, Clone)]
-struct BackgroundSpec {
-    kind: BackgroundKind,
-    dark: BackgroundColors,
-    light: BackgroundColors,
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-struct BackgroundColors {
-    base: Option<Rgb>,
-    line: Option<Rgb>,
-    glow: Option<Rgb>,
-    ring: Option<Rgb>,
-}
-
-impl BackgroundSpec {
-    fn for_theme(&self, theme: ResolvedTheme) -> BackgroundStyle {
-        let colors = match theme {
-            ResolvedTheme::Dark => self.dark,
-            ResolvedTheme::Light => self.light,
-        };
-        let fallbacks = match theme {
-            ResolvedTheme::Dark => BackgroundStyle {
-                kind: self.kind,
-                dark: theme.is_dark(),
-                base: Rgb {
-                    r: 0.039,
-                    g: 0.059,
-                    b: 0.071,
-                },
+impl BackgroundStyle {
+    /// Resolves a manifest into a palette. Missing colours fall back to the
+    /// defaults matching the lightness of the base colour.
+    fn from_manifest(manifest: &BackgroundManifest) -> Result<Self> {
+        let kind = BackgroundKind::parse(&manifest.kind)?;
+        let base = Rgb::parse(&manifest.base, "base")?.unwrap_or(Rgb {
+            r: 0.039,
+            g: 0.059,
+            b: 0.071,
+        });
+        let dark = 0.2126 * base.r + 0.7152 * base.g + 0.0722 * base.b < 0.5;
+        let fallback = if dark {
+            Self {
+                kind,
+                base,
                 line: Rgb {
                     r: 0.788,
                     g: 0.643,
@@ -179,15 +156,12 @@ impl BackgroundSpec {
                     g: 0.345,
                     b: 0.353,
                 },
-            },
-            ResolvedTheme::Light => BackgroundStyle {
-                kind: self.kind,
-                dark: theme.is_dark(),
-                base: Rgb {
-                    r: 0.910,
-                    g: 0.875,
-                    b: 0.788,
-                },
+                dark,
+            }
+        } else {
+            Self {
+                kind,
+                base,
                 line: Rgb {
                     r: 0.643,
                     g: 0.569,
@@ -203,16 +177,17 @@ impl BackgroundSpec {
                     g: 0.706,
                     b: 0.569,
                 },
-            },
+                dark,
+            }
         };
-        BackgroundStyle {
-            kind: self.kind,
-            dark: theme.is_dark(),
-            base: colors.base.unwrap_or(fallbacks.base),
-            line: colors.line.unwrap_or(fallbacks.line),
-            glow: colors.glow.unwrap_or(fallbacks.glow),
-            ring: colors.ring.unwrap_or(fallbacks.ring),
-        }
+        Ok(Self {
+            kind,
+            base,
+            line: Rgb::parse(&manifest.line, "line")?.unwrap_or(fallback.line),
+            glow: Rgb::parse(&manifest.glow, "glow")?.unwrap_or(fallback.glow),
+            ring: Rgb::parse(&manifest.ring, "ring")?.unwrap_or(fallback.ring),
+            dark,
+        })
     }
 }
 
@@ -227,7 +202,7 @@ pub struct Skin {
     pub builtin: bool,
     pub dir: PathBuf,
     fonts: Vec<PathBuf>,
-    background: BackgroundSpec,
+    background: BackgroundStyle,
 }
 
 impl Skin {
@@ -273,20 +248,8 @@ impl Skin {
             fonts.push(path);
         }
 
-        let kind = BackgroundKind::parse(&manifest.background.kind)
+        let background = BackgroundStyle::from_manifest(&manifest.background)
             .with_context(|| format!("skin `{id}`"))?;
-        let dark = BackgroundColors {
-            base: Rgb::parse(&manifest.background.dark.base, "dark.base")?,
-            line: Rgb::parse(&manifest.background.dark.line, "dark.line")?,
-            glow: Rgb::parse(&manifest.background.dark.glow, "dark.glow")?,
-            ring: Rgb::parse(&manifest.background.dark.ring, "dark.ring")?,
-        };
-        let light = BackgroundColors {
-            base: Rgb::parse(&manifest.background.light.base, "light.base")?,
-            line: Rgb::parse(&manifest.background.light.line, "light.line")?,
-            glow: Rgb::parse(&manifest.background.light.glow, "light.glow")?,
-            ring: Rgb::parse(&manifest.background.light.ring, "light.ring")?,
-        };
 
         Ok(Self {
             id: id.clone(),
@@ -300,7 +263,7 @@ impl Skin {
             builtin,
             dir: dir.to_path_buf(),
             fonts,
-            background: BackgroundSpec { kind, dark, light },
+            background,
         })
     }
 
@@ -312,8 +275,8 @@ impl Skin {
         &self.fonts
     }
 
-    pub fn background(&self, theme: ResolvedTheme) -> BackgroundStyle {
-        self.background.for_theme(theme)
+    pub fn background(&self) -> BackgroundStyle {
+        self.background
     }
 }
 
@@ -330,8 +293,6 @@ pub struct SkinSummary {
 #[derive(Debug, Clone)]
 pub struct SkinState {
     pub skin: Skin,
-    pub mode: ThemeMode,
-    pub theme: ResolvedTheme,
     pub background: BackgroundStyle,
     pub skins: Vec<SkinSummary>,
 }
@@ -395,7 +356,6 @@ fn summarize(skins: &[Skin]) -> Vec<SkinSummary> {
 
 struct State {
     active: Skin,
-    theme: ResolvedTheme,
     skins: Vec<Skin>,
     skin_provider: Option<gtk4::CssProvider>,
     custom_provider: Option<gtk4::CssProvider>,
@@ -411,7 +371,6 @@ pub struct SkinManager {
     user_root: PathBuf,
     state: RefCell<State>,
     settings: RefCell<Settings>,
-    system: SystemTheme,
     monitors: RefCell<Vec<gtk4::gio::FileMonitor>>,
     pending_reload: RefCell<Option<glib::SourceId>>,
     listeners: RefCell<Vec<SkinListener>>,
@@ -446,9 +405,6 @@ impl SkinManager {
             gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
 
-        let system = SystemTheme::new();
-        let theme = system.resolve(settings.theme);
-
         let manager = Rc::new(Self {
             window: window.clone(),
             display: WidgetExt::display(window),
@@ -456,25 +412,22 @@ impl SkinManager {
             user_root,
             state: RefCell::new(State {
                 active,
-                theme,
                 skins,
                 skin_provider: None,
                 custom_provider: None,
             }),
             settings: RefCell::new(settings),
-            system,
             monitors: RefCell::new(Vec::new()),
             pending_reload: RefCell::new(None),
             listeners: RefCell::new(Vec::new()),
             on_notice: RefCell::new(None),
         });
 
-        manager.install_theme_watch();
         manager.activate_initial();
         Ok(manager)
     }
 
-    /// Adds a listener that is called whenever the skin or theme changes. The
+    /// Adds a listener that is called whenever the active skin changes. The
     /// manager keeps the listener alive for as long as it lives.
     pub fn add_listener<F>(&self, listener: F)
     where
@@ -494,9 +447,7 @@ impl SkinManager {
         let state = self.state.borrow();
         SkinState {
             skin: state.active.clone(),
-            mode: self.settings.borrow().theme,
-            theme: state.theme,
-            background: state.active.background(state.theme),
+            background: state.active.background(),
             skins: summarize(&state.skins),
         }
     }
@@ -523,19 +474,6 @@ impl SkinManager {
         if !self.activate(target, true) {
             self.fallback();
         }
-    }
-
-    pub fn set_theme(&self, mode: ThemeMode) {
-        {
-            let mut settings = self.settings.borrow_mut();
-            if settings.theme == mode {
-                return;
-            }
-            settings.theme = mode;
-        }
-        self.remember(|settings| settings.theme = mode);
-        self.refresh_theme();
-        self.emit();
     }
 
     /// Persists the in-memory settings after merging them with the file on
@@ -606,41 +544,6 @@ impl SkinManager {
         self.emit();
     }
 
-    fn install_theme_watch(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.system.connect_changed(move || {
-            if let Some(manager) = weak.upgrade() {
-                if manager.settings.borrow().theme == ThemeMode::System {
-                    manager.refresh_theme();
-                    manager.emit();
-                }
-            }
-        });
-
-        let weak = Rc::downgrade(self);
-        if let Some(gtk_settings) = gtk4::Settings::default() {
-            gtk_settings.connect_notify_local(
-                Some("gtk-application-prefer-dark-theme"),
-                move |_, _| {
-                    if let Some(manager) = weak.upgrade() {
-                        if manager.settings.borrow().theme == ThemeMode::System {
-                            manager.refresh_theme();
-                            manager.emit();
-                        }
-                    }
-                },
-            );
-        }
-    }
-
-    fn refresh_theme(&self) {
-        let mode = self.settings.borrow().theme;
-        let resolved = self.system.resolve(mode);
-        let id = self.state.borrow().active.id.clone();
-        self.state.borrow_mut().theme = resolved;
-        theme::apply_window_classes(&self.window, resolved, &id);
-    }
-
     /// Loads, validates, and applies a skin. Returns false when it was rejected.
     fn activate(self: &Rc<Self>, candidate: Skin, persist: bool) -> bool {
         let skin = match Skin::load(&candidate.dir, candidate.builtin) {
@@ -691,10 +594,11 @@ impl SkinManager {
             state.active = skin;
         }
 
-        let resolved = self.system.resolve(self.settings.borrow().theme);
-        let id = self.state.borrow().active.id.clone();
-        self.state.borrow_mut().theme = resolved;
-        theme::apply_window_classes(&self.window, resolved, &id);
+        let (id, dark) = {
+            let state = self.state.borrow();
+            (state.active.id.clone(), state.active.background().dark)
+        };
+        apply_window_classes(&self.window, &id, dark);
 
         if persist {
             self.remember(|settings| settings.skin = id);
@@ -829,6 +733,58 @@ impl SkinManager {
     }
 }
 
+thread_local! {
+    /// The colour scheme last pushed to GTK, to avoid redundant writes.
+    static APPLIED_DARK: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tells GTK which colour scheme native widgets should use. GTK 4.20 replaces
+/// `gtk-application-prefer-dark-theme` with `gtk-interface-color-scheme`
+/// (`2` = dark, `3` = light).
+fn apply_native_scheme(dark: bool) {
+    APPLIED_DARK.with(|slot| {
+        if slot.get() == Some(dark) {
+            return;
+        }
+        let Some(settings) = gtk4::Settings::default() else {
+            return;
+        };
+        if settings
+            .find_property("gtk-interface-color-scheme")
+            .is_some()
+        {
+            let name = "gtk-interface-color-scheme";
+            if let Some(enum_class) = settings
+                .property_type(name)
+                .and_then(glib::EnumClass::with_type)
+            {
+                // GtkInterfaceColorScheme: 2 = dark, 3 = light.
+                if let Some(value) = enum_class.value(if dark { 2 } else { 3 }) {
+                    settings.set_property(name, value.to_value(&enum_class));
+                }
+            }
+        } else if settings.is_gtk_application_prefer_dark_theme() != dark {
+            settings.set_gtk_application_prefer_dark_theme(dark);
+        }
+        slot.set(Some(dark));
+    });
+}
+
+/// Applies the active skin class and the matching native colour scheme.
+fn apply_window_classes(window: &gtk4::ApplicationWindow, skin_id: &str, dark: bool) {
+    let stale: Vec<String> = window
+        .css_classes()
+        .into_iter()
+        .map(|class| class.to_string())
+        .filter(|class| class.starts_with("jg-skin-"))
+        .collect();
+    for class in stale {
+        window.remove_css_class(&class);
+    }
+    window.add_css_class(&format!("jg-skin-{skin_id}"));
+    apply_native_scheme(dark);
+}
+
 fn format_error(section: &gtk4::CssSection, error: &glib::Error) -> String {
     let location = section.start_location();
     let location = format!("{}:{}: ", location.lines() + 1, location.line_chars() + 1);
@@ -927,7 +883,6 @@ name = "Demo"
 description = "Test skin"
 [background]
 kind = "sunburst"
-[background.dark]
 base = "#0b1114"
 line = "#c9a45c"
 "##,
@@ -936,7 +891,7 @@ line = "#c9a45c"
         assert_eq!(skin.id, "demo");
         assert_eq!(skin.name, "Demo");
         assert_eq!(skin.background.kind, BackgroundKind::Sunburst);
-        let style = skin.background(ResolvedTheme::Dark);
+        let style = skin.background();
         assert!(close(style.base, Rgb::from_hex("#0b1114").unwrap()));
         assert!(close(style.line, Rgb::from_hex("#c9a45c").unwrap()));
         assert!(close(style.glow, Rgb::from_hex("#d98a4f").unwrap()));
@@ -966,7 +921,7 @@ line = "#c9a45c"
         let bad_colour = root.join("bad-colour");
         write_skin(
             &bad_colour,
-            "id = \"bad\"\n[background]\nkind = \"none\"\n[background.dark]\nbase = \"blue\"",
+            "id = \"bad\"\n[background]\nkind = \"none\"\nbase = \"blue\"",
         );
         let err = Skin::load(&bad_colour, false).unwrap_err();
         assert!(format!("{err:#}").contains("#rrggbb"));
@@ -989,22 +944,23 @@ line = "#c9a45c"
         for id in crate::assets::builtin_ids() {
             write_skin(
                 &builtin.join("skins").join(id),
-                &format!("id = \"{id}\"\nname = \"{id}\" skin"),
+                &format!("id = \"{id}\"\nname = \"{id} skin\""),
             );
         }
-        write_skin(
-            &builtin.join("skins").join("gala"),
-            "id = \"gala\"\nname = \"Gala\"",
-        );
         // A user skin reusing a built-in id is ignored.
-        write_skin(&user.join("gala"), "id = \"gala\"\nname = \"Gala Clone\"");
+        write_skin(
+            &user.join("gala-dark"),
+            "id = \"gala-dark\"\nname = \"Gala Dark Clone\"",
+        );
         write_skin(&user.join("mine"), "id = \"mine\"\nname = \"My Skin\"");
         fs::create_dir_all(user.join("not-a-skin")).unwrap();
 
         let skins = discover_skins(&builtin, &user);
         let ids: Vec<&str> = skins.iter().map(|skin| skin.id.as_str()).collect();
-        assert_eq!(ids, vec!["gala", "mine"]);
-        assert!(skins[1].description.is_empty());
+        let mut expected = crate::assets::builtin_ids();
+        expected.push("mine");
+        assert_eq!(ids, expected);
+        assert!(skins.last().unwrap().description.is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -1043,12 +999,19 @@ line = "#c9a45c"
     #[ignore = "initializes GTK; run alone with --ignored"]
     fn builtin_stylesheets_parse() {
         gtk4::init().expect("GTK must be available");
-        let cases: [(&str, &str); 2] = [
+        let cases: [(&str, &str); 3] = [
             (
                 "base",
                 std::str::from_utf8(crate::assets::BASE_CSS).unwrap(),
             ),
-            ("gala", include_str!("../assets/skins/gala/style.css")),
+            (
+                "gala-dark",
+                include_str!("../assets/skins/gala-dark/style.css"),
+            ),
+            (
+                "gala-light",
+                include_str!("../assets/skins/gala-light/style.css"),
+            ),
         ];
         for (name, css) in cases {
             let errors = Rc::new(RefCell::new(Vec::new()));
