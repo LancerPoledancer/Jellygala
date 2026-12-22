@@ -14,7 +14,7 @@ import random
 import cairo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DECO_UI = os.path.join(ROOT, "assets", "skins", "deco", "ui")
+GALA_UI = os.path.join(ROOT, "assets", "skins", "gala", "ui")
 PACKAGING = os.path.join(ROOT, "packaging")
 
 
@@ -222,14 +222,14 @@ def icon(path, size=512):
 
 
 def main():
-    os.makedirs(DECO_UI, exist_ok=True)
+    os.makedirs(GALA_UI, exist_ok=True)
     os.makedirs(PACKAGING, exist_ok=True)
 
-    frame(os.path.join(DECO_UI, "frame-dark.png"), "#c9a45c")
-    frame(os.path.join(DECO_UI, "frame-light.png"), "#8a6a2f", inner_alpha=0.5)
-    grain(os.path.join(DECO_UI, "grain.png"))
-    sigil(os.path.join(DECO_UI, "sigil.png"))
-    sigil(os.path.join(DECO_UI, "sigil-light.png"), brass="#8a6a2f")
+    frame(os.path.join(GALA_UI, "frame-dark.png"), "#c9a45c")
+    frame(os.path.join(GALA_UI, "frame-light.png"), "#8a6a2f", inner_alpha=0.5)
+    grain(os.path.join(GALA_UI, "grain.png"))
+    sigil(os.path.join(GALA_UI, "sigil.png"))
+    sigil(os.path.join(GALA_UI, "sigil-light.png"), brass="#8a6a2f")
     icon(os.path.join(PACKAGING, "jellygala.png"))
 
 

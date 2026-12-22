@@ -51,7 +51,7 @@ pub struct Settings {
 }
 
 fn default_skin() -> String {
-    "deco".to_string()
+    "gala".to_string()
 }
 
 fn default_volume() -> f64 {

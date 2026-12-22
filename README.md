@@ -8,7 +8,7 @@ A music player for [Jellyfin](https://jellyfin.org), built with Rust, GTK4, and 
 - **Browse** — artists → albums → tracks, with album cover art loaded lazily and cached in memory.
 - **Queue** — click a track to queue its whole album; right-click offers *Play next* / *Add to queue*. A slide-over panel lists upcoming tracks with click-to-jump, per-row remove, and clear-upcoming.
 - **Transport** — play/pause, seek slider, elapsed/total time, shuffle, repeat (off / all / one), and a volume slider. Shuffle keeps the current track and restores the saved order when disabled; previous restarts the track after 3 seconds.
-- **Appearance** — Light, Dark, or Follow-system themes, plus hot-swappable skins: built-in *deco* (Valve *Deadlock*-inspired art-deco noir) and *glass*, and your own under `~/.config/jellygala/skins/<id>/`. Skin and theme changes apply instantly and persist.
+- **Appearance** — Light, Dark, or Follow-system themes, plus hot-swappable skins: the built-in *Gala* skin (Valve *Deadlock*-inspired art-deco noir, light and dark), and your own under `~/.config/jellygala/skins/<id>/`. Skin and theme changes apply instantly and persist.
 
 ## Requirements
 
@@ -49,7 +49,7 @@ A skin is a directory under `assets/skins/` (embedded in the binary) or `~/.conf
 2. the active skin's `style.css` — colors, typography, imagery
 3. `~/.config/jellygala/custom.css` — your overrides, always loaded last
 
-A skin's CSS should express its chrome through the one 9-slice `border-image` contract the base layout expects; see `assets/skins/deco/style.css` for a complete example, and `tools/make_ui_assets.py` for the generator behind its PNG assets.
+A skin's CSS should express its chrome through the one 9-slice `border-image` contract the base layout expects; see `assets/skins/gala/style.css` for a complete example, and `tools/make_ui_assets.py` for the generator behind its PNG assets.
 
 ## AppImage
 
@@ -96,10 +96,9 @@ src/
   tests.rs                — mock-server integration tests
 assets/
   base.css                — structural stylesheet (first layer)
-  skins/deco/             — built-in deco skin: style.css, skin.toml, fonts, PNGs
-  skins/glass/            — built-in glass skin: style.css, skin.toml
+  skins/gala/             — built-in Gala skin: style.css, skin.toml, fonts, PNGs
 tools/
-  make_ui_assets.py       — generator for the deco skin's PNG assets
+  make_ui_assets.py       — generator for the Gala skin's PNG assets
 packaging/
   build-appimage.sh        — AppImage build script
   AppRun                  — AppImage entrypoint

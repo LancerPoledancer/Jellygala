@@ -337,13 +337,29 @@ pub fn build(
     // closed so it cannot intercept input either.
     turntable.set_visible(false);
     let turntable_open = Rc::new(Cell::new(false));
+    // Filled once the navigation shell exists; lets the turntable hide the
+    // page below it.
+    let shell_body_slot: Rc<RefCell<Option<GtkBox>>> = Rc::new(RefCell::new(None));
     let on_turntable: Rc<dyn Fn()> = {
         let turntable = turntable.clone();
         let open = turntable_open.clone();
+        let shell_body_slot = shell_body_slot.clone();
+        let window = window.clone();
         Rc::new(move || {
             let expand = !open.get();
             open.set(expand);
             turntable.set_visible(expand);
+            // Turntable mode: hide the page below (it is covered anyway) and
+            // let skins drop their backdrop blurs - both make the spinning
+            // vinyl choppy because they are recomposited every frame.
+            if expand {
+                window.add_css_class("jg-turntable-mode");
+            } else {
+                window.remove_css_class("jg-turntable-mode");
+            }
+            if let Some(shell_body) = shell_body_slot.borrow().as_ref() {
+                shell_body.set_visible(!expand);
+            }
         })
     };
 
@@ -501,6 +517,7 @@ pub fn build(
     shell_body.set_spacing(16);
     shell_body.append(&sidebar.root);
     shell_body.append(&content_host);
+    *shell_body_slot.borrow_mut() = Some(shell_body.clone());
 
     let overlay = Overlay::new();
     overlay.set_hexpand(true);

@@ -1,5 +1,5 @@
-id = "deco"
-name = "Midnight Séance"
+id = "gala"
+name = "Gala"
 description = "Brass rules, smoked lacquer, and a whisper of the occult. Parchment by daylight."
 author = "Jellygala"
 fonts = ["fonts/PlayfairDisplay.ttf", "fonts/JosefinSans.ttf"]

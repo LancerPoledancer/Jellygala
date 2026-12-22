@@ -26,7 +26,7 @@ use serde::Deserialize;
 use crate::config::{self, Settings, ThemeMode};
 use crate::theme::{self, ResolvedTheme, SystemTheme};
 
-pub const FALLBACK_SKIN: &str = "deco";
+pub const FALLBACK_SKIN: &str = "gala";
 
 const SKIN_PROVIDER_PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1;
 const CUSTOM_PROVIDER_PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 2;
@@ -993,19 +993,17 @@ line = "#c9a45c"
             );
         }
         write_skin(
-            &builtin.join("skins").join("deco"),
-            "id = \"deco\"\nname = \"Midnight Séance\"",
+            &builtin.join("skins").join("gala"),
+            "id = \"gala\"\nname = \"Gala\"",
         );
-        write_skin(
-            &user.join("glass"),
-            "id = \"glass\"\nname = \"Glass Clone\"",
-        );
+        // A user skin reusing a built-in id is ignored.
+        write_skin(&user.join("gala"), "id = \"gala\"\nname = \"Gala Clone\"");
         write_skin(&user.join("mine"), "id = \"mine\"\nname = \"My Skin\"");
         fs::create_dir_all(user.join("not-a-skin")).unwrap();
 
         let skins = discover_skins(&builtin, &user);
         let ids: Vec<&str> = skins.iter().map(|skin| skin.id.as_str()).collect();
-        assert_eq!(ids, vec!["deco", "glass", "mine"]);
+        assert_eq!(ids, vec!["gala", "mine"]);
         assert!(skins[1].description.is_empty());
 
         let _ = fs::remove_dir_all(&root);
@@ -1045,13 +1043,12 @@ line = "#c9a45c"
     #[ignore = "initializes GTK; run alone with --ignored"]
     fn builtin_stylesheets_parse() {
         gtk4::init().expect("GTK must be available");
-        let cases: [(&str, &str); 3] = [
+        let cases: [(&str, &str); 2] = [
             (
                 "base",
                 std::str::from_utf8(crate::assets::BASE_CSS).unwrap(),
             ),
-            ("deco", include_str!("../assets/skins/deco/style.css")),
-            ("glass", include_str!("../assets/skins/glass/style.css")),
+            ("gala", include_str!("../assets/skins/gala/style.css")),
         ];
         for (name, css) in cases {
             let errors = Rc::new(RefCell::new(Vec::new()));

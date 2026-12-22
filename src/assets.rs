@@ -24,64 +24,51 @@ struct BuiltinSkin {
 
 const BUILTIN_SKINS: &[BuiltinSkin] = &[
     BuiltinSkin {
-        id: "deco",
+        id: "gala",
         files: &[
             (
                 "skin.toml",
-                include_bytes!("../assets/skins/deco/skin.toml"),
+                include_bytes!("../assets/skins/gala/skin.toml"),
             ),
             (
                 "style.css",
-                include_bytes!("../assets/skins/deco/style.css"),
+                include_bytes!("../assets/skins/gala/style.css"),
             ),
             (
                 "ui/frame-dark.png",
-                include_bytes!("../assets/skins/deco/ui/frame-dark.png"),
+                include_bytes!("../assets/skins/gala/ui/frame-dark.png"),
             ),
             (
                 "ui/frame-light.png",
-                include_bytes!("../assets/skins/deco/ui/frame-light.png"),
+                include_bytes!("../assets/skins/gala/ui/frame-light.png"),
             ),
             (
                 "ui/grain.png",
-                include_bytes!("../assets/skins/deco/ui/grain.png"),
+                include_bytes!("../assets/skins/gala/ui/grain.png"),
             ),
             (
                 "ui/sigil.png",
-                include_bytes!("../assets/skins/deco/ui/sigil.png"),
+                include_bytes!("../assets/skins/gala/ui/sigil.png"),
             ),
             (
                 "ui/sigil-light.png",
-                include_bytes!("../assets/skins/deco/ui/sigil-light.png"),
+                include_bytes!("../assets/skins/gala/ui/sigil-light.png"),
             ),
             (
                 "fonts/PlayfairDisplay.ttf",
-                include_bytes!("../assets/skins/deco/fonts/PlayfairDisplay.ttf"),
+                include_bytes!("../assets/skins/gala/fonts/PlayfairDisplay.ttf"),
             ),
             (
                 "fonts/JosefinSans.ttf",
-                include_bytes!("../assets/skins/deco/fonts/JosefinSans.ttf"),
+                include_bytes!("../assets/skins/gala/fonts/JosefinSans.ttf"),
             ),
             (
                 "fonts/OFL-PlayfairDisplay.txt",
-                include_bytes!("../assets/skins/deco/fonts/OFL-PlayfairDisplay.txt"),
+                include_bytes!("../assets/skins/gala/fonts/OFL-PlayfairDisplay.txt"),
             ),
             (
                 "fonts/OFL-JosefinSans.txt",
-                include_bytes!("../assets/skins/deco/fonts/OFL-JosefinSans.txt"),
-            ),
-        ],
-    },
-    BuiltinSkin {
-        id: "glass",
-        files: &[
-            (
-                "skin.toml",
-                include_bytes!("../assets/skins/glass/skin.toml"),
-            ),
-            (
-                "style.css",
-                include_bytes!("../assets/skins/glass/style.css"),
+                include_bytes!("../assets/skins/gala/fonts/OFL-JosefinSans.txt"),
             ),
         ],
     },

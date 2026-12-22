@@ -23,6 +23,14 @@ const TURNTABLE_ART_SIZE: u32 = 360;
 /// delta so the record turns at the same speed on any refresh rate.
 const ANGLE_PER_SEC: f64 = 1.36;
 
+/// Padding kept around the label circle inside its own canvas.
+const LABEL_PAD: f64 = 6.0;
+
+/// The rotating label is rendered at most this many pixels wide and scaled
+/// up: the album art source is only [`TURNTABLE_ART_SIZE`] px, so sampling a
+/// rotated 680px label at fullscreen buys nothing but costs a lot.
+const LABEL_RENDER_CAP: f64 = 420.0;
+
 /// Platter geometry as fractions of the canvas size, shared by the drawing
 /// and hit-testing code. The record is deliberately too large for the panel:
 /// it overflows the left, top, and bottom edges.
@@ -54,6 +62,8 @@ struct TurntableState {
     /// Static layers cached for the current canvas size and state.
     vinyl: Option<LayerCache>,
     arm: Option<LayerCache>,
+    /// Low-resolution buffer the rotating label is drawn into.
+    label_scratch: Option<cairo::ImageSurface>,
 }
 
 /// Key describing everything a cached layer depends on: canvas size plus the
@@ -151,16 +161,10 @@ pub fn build(
     canvas.set_halign(Align::Fill);
     canvas.set_valign(Align::Fill);
 
-    // The lyrics panel floats over the right side of the record view.
     let overlay = gtk4::Overlay::new();
     overlay.set_hexpand(true);
     overlay.set_vexpand(true);
     overlay.set_child(Some(&canvas));
-    let lyrics = crate::ui::lyrics::build(controller, client, bus);
-    lyrics.set_margin_end(18);
-    lyrics.set_margin_top(14);
-    lyrics.set_margin_bottom(14);
-    overlay.add_overlay(&lyrics);
     root.append(&overlay);
 
     let state = Rc::new(RefCell::new(TurntableState {
@@ -172,20 +176,57 @@ pub fn build(
         art_token: 0,
         vinyl: None,
         arm: None,
+        label_scratch: None,
     }));
+
+    // The rotating label is its own small canvas on top of the static record:
+    // a spinning frame then only repaints the label instead of the full view.
+    let label_canvas = DrawingArea::new();
+    label_canvas.add_css_class("jg-turntable-label");
+    label_canvas.set_halign(Align::Start);
+    label_canvas.set_valign(Align::Start);
+    label_canvas.set_cursor_from_name(Some("pointer"));
+    {
+        let state = state.clone();
+        label_canvas.set_draw_func(move |area, cr, width, _height| {
+            draw_label(area, cr, width, &mut state.borrow_mut());
+        });
+    }
+    overlay.add_overlay(&label_canvas);
+
+    let lyrics = crate::ui::lyrics::build(controller, client, bus);
+    lyrics.set_margin_end(18);
+    lyrics.set_margin_top(14);
+    lyrics.set_margin_bottom(14);
+    overlay.add_overlay(&lyrics);
 
     // Draw function owns the state while the canvas is alive.
     {
         let state = state.clone();
         let lyrics_weak = lyrics.downgrade();
+        let label_weak = label_canvas.downgrade();
         let last_width = Cell::new(0i32);
+        let last_label = Cell::new((0i32, 0i32, 0i32));
         canvas.set_draw_func(move |area, cr, width, height| {
+            let w = f64::from(width);
+            let h = f64::from(height);
+            // Keep the rotating label canvas centered on the record.
+            if let Some(label) = label_weak.upgrade() {
+                let (cx, cy, disc_r) = platter(w, h);
+                let side = (disc_r * 0.74 + LABEL_PAD * 2.0) as i32;
+                let x = (cx - f64::from(side) / 2.0) as i32;
+                let y = (cy - f64::from(side) / 2.0) as i32;
+                if (side, x, y) != last_label.get() {
+                    last_label.set((side, x, y));
+                    label.set_size_request(side, side);
+                    label.set_margin_start(x);
+                    label.set_margin_top(y);
+                }
+            }
             // Size the lyrics column from the canvas: it starts just right of
             // the tonearm, so the gap next to the record stays small and the
             // text can be as large as the space allows.
             if let Some(lyrics) = lyrics_weak.upgrade() {
-                let w = f64::from(width);
-                let h = f64::from(height);
                 let (pivot_x, _, s) = tonearm(w, h);
                 let target = (w - (pivot_x + 15.0 * s + 42.0)).clamp(300.0, 640.0) as i32;
                 if (target - last_width.get()).abs() > 8 {
@@ -195,6 +236,15 @@ pub fn build(
             }
             draw(area, cr, width, height, &mut state.borrow_mut());
         });
+    }
+
+    // Clicks on the label toggle playback like clicks on the record.
+    {
+        let controller = controller.clone();
+        let gesture = gtk4::GestureClick::new();
+        gesture.set_button(gtk4::gdk::BUTTON_PRIMARY);
+        gesture.connect_released(move |_, _, _, _| controller.toggle());
+        label_canvas.add_controller(gesture);
     }
 
     // Clicking the record toggles playback; the cursor hints when the platter
@@ -235,6 +285,7 @@ pub fn build(
     // the Home view is torn down.
     {
         let weak_state = Rc::downgrade(&state);
+        let label_weak = label_canvas.downgrade();
         let last_frame = Cell::new(-1i64);
         canvas.add_tick_callback(move |canvas, clock| {
             let Some(state) = weak_state.upgrade() else {
@@ -255,7 +306,10 @@ pub fn build(
             if animations && state.playing && state.has_track {
                 state.angle = (state.angle + ANGLE_PER_SEC * delta) % TAU;
                 drop(state);
-                canvas.queue_draw();
+                // Only the label rotates; the static record is untouched.
+                if let Some(label) = label_weak.upgrade() {
+                    label.queue_draw();
+                }
             }
             glib::ControlFlow::Continue
         });
@@ -264,6 +318,7 @@ pub fn build(
     // React to playback changes. Keep widgets and state weak in the shared
     // subscriber so the snapshot bus never retains a torn-down Home page.
     let weak_canvas = canvas.downgrade();
+    let weak_label = label_canvas.downgrade();
     let weak_state = Rc::downgrade(&state);
     let weak_controller = Rc::downgrade(controller);
     let art = art.clone();
@@ -305,7 +360,7 @@ pub fn build(
 
         if changed {
             if let Some(album_id) = album_id.filter(|id| !id.is_empty()) {
-                let weak_canvas = canvas.downgrade();
+                let weak_label = weak_label.clone();
                 let weak_state = Rc::downgrade(&state_rc);
                 let art = art.clone();
                 let client = client.clone();
@@ -315,9 +370,6 @@ pub fn build(
                     };
                     let surface = texture_to_surface(&texture);
                     let Some(surface) = surface else {
-                        return;
-                    };
-                    let Some(canvas) = weak_canvas.upgrade() else {
                         return;
                     };
                     let Some(state_rc) = weak_state.upgrade() else {
@@ -333,13 +385,18 @@ pub fn build(
                         }
                     };
                     if applied {
-                        canvas.queue_draw();
+                        if let Some(label) = weak_label.upgrade() {
+                            label.queue_draw();
+                        }
                     }
                 });
             }
         }
 
         canvas.queue_draw();
+        if let Some(label) = weak_label.upgrade() {
+            label.queue_draw();
+        }
     });
 
     {
@@ -577,8 +634,8 @@ fn draw(
 
     // ----- vinyl -----
     // The record body (gradients, grooves, sheen) is expensive at fullscreen
-    // sizes and does not rotate, so it is cached in an offscreen surface and
-    // blitted each frame; only the label and highlight dot are redrawn.
+    // sizes and does not rotate, so it is cached in an offscreen surface; the
+    // rotating label lives in its own canvas above this one.
     let (cx, cy, disc_r) = platter(w, h);
     let playing = state.playing;
     let has_track = state.has_track;
@@ -590,26 +647,98 @@ fn draw(
         cr.paint().ok();
     }
 
-    // A rotating highlight dot makes the spin visible even without artwork.
-    let dot_angle = state.angle - 0.6;
-    let dot_r = disc_r * 0.91;
-    set_color(cr, accent.with_alpha(0.65));
-    cr.arc(cx + dot_angle.cos() * dot_r, cy + dot_angle.sin() * dot_r, 1.4, 0.0, TAU);
-    cr.fill().ok();
+    // ----- tonearm -----
+    // Static apart from `has_track`, so it gets its own cached layer, painted
+    // above the rotating label.
+    if let Some(surface) = cached_layer(&mut state.arm, key, |arm| {
+        draw_tonearm(arm, w, h, cx, cy, disc_r, light, accent, has_track);
+    }) {
+        cr.set_source_surface(&surface, 0.0, 0.0).ok();
+        cr.paint().ok();
+    }
+}
 
-    // Center label: album art on the disc, clipped to a circle.
-    let label_r = disc_r * 0.37;
+/// Paints the rotating center label. At large sizes it is rendered into a
+/// small buffer first and scaled up: the art source is small anyway, and the
+/// rotated sampling cost grows with the square of the label size.
+fn draw_label(area: &DrawingArea, cr: &cairo::Context, side: i32, state: &mut TurntableState) {
+    let size = f64::from(side);
+    if size < 2.0 {
+        return;
+    }
+    let accent = Color::from_gdk(area.color());
+    let light = prefers_light(area.upcast_ref());
+    let art = state.art.clone();
+    let angle = state.angle;
+
+    if size > LABEL_RENDER_CAP {
+        let render_side = LABEL_RENDER_CAP as i32;
+        let valid = state.label_scratch.as_ref().is_some_and(|surface| {
+            surface.width() == render_side && surface.height() == render_side
+        });
+        if !valid {
+            state.label_scratch =
+                cairo::ImageSurface::create(cairo::Format::ARgb32, render_side, render_side).ok();
+        }
+        if let Some(surface) = state.label_scratch.clone() {
+            if let Ok(scratch) = cairo::Context::new(&surface) {
+                scratch.set_operator(cairo::Operator::Source);
+                scratch.set_source_rgba(0.0, 0.0, 0.0, 0.0);
+                scratch.paint().ok();
+                scratch.set_operator(cairo::Operator::Over);
+                paint_label(
+                    &scratch,
+                    LABEL_RENDER_CAP,
+                    LABEL_PAD * LABEL_RENDER_CAP / size,
+                    accent,
+                    light,
+                    art.as_ref(),
+                    angle,
+                );
+            }
+            cr.save().ok();
+            let factor = size / LABEL_RENDER_CAP;
+            cr.scale(factor, factor);
+            cr.set_source_surface(&surface, 0.0, 0.0).ok();
+            cr.paint().ok();
+            cr.restore().ok();
+            return;
+        }
+    }
+    paint_label(cr, size, LABEL_PAD, accent, light, art.as_ref(), angle);
+}
+
+/// Draws the label at `size`, keeping a `pad` margin to the canvas edge.
+#[allow(clippy::too_many_arguments)]
+fn paint_label(
+    cr: &cairo::Context,
+    size: f64,
+    pad: f64,
+    accent: Color,
+    light: bool,
+    art: Option<&cairo::ImageSurface>,
+    angle: f64,
+) {
+    let cx = size / 2.0;
+    let cy = size / 2.0;
+    let label_r = cx - pad;
+    if label_r <= 0.0 {
+        return;
+    }
+    cr.set_line_join(cairo::LineJoin::Round);
+    cr.set_line_cap(cairo::LineCap::Round);
+
     cr.save().ok();
     cr.arc(cx, cy, label_r, 0.0, TAU);
     cr.clip();
-    if let Some(surface) = &state.art {
+    if let Some(surface) = art {
         let art_w = surface.width() as f64;
         let art_h = surface.height() as f64;
         if art_w > 0.0 && art_h > 0.0 {
             let scale = (2.0 * label_r) / art_w.min(art_h);
             cr.save().ok();
             cr.translate(cx, cy);
-            cr.rotate(state.angle);
+            cr.rotate(angle);
             cr.scale(scale, scale);
             cr.translate(-art_w / 2.0, -art_h / 2.0);
             let _ = cr.set_source_surface(surface, 0.0, 0.0);
@@ -617,7 +746,8 @@ fn draw(
             cr.restore().ok();
         }
     } else {
-        let label_gradient = cairo::RadialGradient::new(cx - label_r * 0.3, cy - label_r * 0.3, 1.0, cx, cy, label_r);
+        let label_gradient =
+            cairo::RadialGradient::new(cx - label_r * 0.3, cy - label_r * 0.3, 1.0, cx, cy, label_r);
         let center = if light {
             accent.mix(Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, 0.55)
         } else {
@@ -631,7 +761,7 @@ fn draw(
         cr.fill().ok();
         cr.save().ok();
         cr.translate(cx, cy);
-        cr.rotate(state.angle);
+        cr.rotate(angle);
         set_color(cr, accent.with_alpha(if light { 0.5 } else { 0.65 }));
         cr.set_line_width(1.2);
         for radius in [label_r * 0.76, label_r * 0.52] {
@@ -663,15 +793,17 @@ fn draw(
     let _ = cr.set_source(&spindle);
     cr.fill().ok();
 
-    // ----- tonearm -----
-    // Static apart from `has_track`, so it gets its own cached layer, painted
-    // above the rotating label.
-    if let Some(surface) = cached_layer(&mut state.arm, key, |arm| {
-        draw_tonearm(arm, w, h, cx, cy, disc_r, light, accent, has_track);
-    }) {
-        cr.set_source_surface(&surface, 0.0, 0.0).ok();
-        cr.paint().ok();
-    }
+    let dot_angle = angle - 0.6;
+    let dot_r = label_r * 0.92;
+    set_color(cr, accent.with_alpha(0.65));
+    cr.arc(
+        cx + dot_angle.cos() * dot_r,
+        cy + dot_angle.sin() * dot_r,
+        1.4,
+        0.0,
+        TAU,
+    );
+    cr.fill().ok();
 }
 
 /// Paints the tonearm: stand-off, tube, and headshell.
