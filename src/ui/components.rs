@@ -875,6 +875,24 @@ pub fn artist_tile(ctx: &UiContext, artist: &Artist) -> Button {
     icon.add_css_class("jg-artist-icon");
     icon.set_size_request(38, 38);
     avatar.append(&icon);
+
+    // Artists are Jellyfin items too, so the shared art cache can fetch their
+    // primary image; the silhouette stays when the server has none.
+    {
+        let avatar_weak = avatar.downgrade();
+        ctx.art.load(&ctx.client, &artist.id, 208, move |texture| {
+            let (Some(avatar), Some(texture)) = (avatar_weak.upgrade(), texture) else {
+                return;
+            };
+            while let Some(child) = avatar.first_child() {
+                avatar.remove(&child);
+            }
+            let photo = gtk4::Image::from_paintable(Some(&texture));
+            photo.set_pixel_size(104);
+            photo.add_css_class("jg-artist-photo");
+            avatar.append(&photo);
+        });
+    }
     body.append(&avatar);
 
     let name = Label::builder()
