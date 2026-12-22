@@ -26,7 +26,40 @@ pub struct Settings {
     pub skin: String,
     #[serde(default = "default_volume")]
     pub volume: f64,
+    /// Budget for the replay cache in MiB. The cache is disposable; explicit
+    /// downloads are stored separately and are never pruned by this limit.
+    #[serde(default = "default_cache_limit_mb")]
+    pub cache_limit_mb: u64,
+    /// Report plays to Jellyfin (now playing, progress, scrobbles).
+    #[serde(default = "default_true")]
+    pub scrobble: bool,
+    /// Restore the queue and position on the next launch.
+    #[serde(default = "default_true")]
+    pub remember_session: bool,
+    /// Fade-out/fade-in length between tracks, in seconds (0 = off).
+    #[serde(default)]
+    pub crossfade_secs: u64,
+    /// Display name of the chosen audio output device (empty = system default).
+    #[serde(default)]
+    pub audio_device: String,
+    /// Download bitrate: `original`, or a kbps value (`320`, `192`, `128`).
+    #[serde(default = "default_download_quality")]
+    pub download_quality: String,
 }
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_download_quality() -> String {
+    "original".to_string()
+}
+
+/// Smallest cache budget the settings accept: below this the cache would
+/// thrash (one track could evict the next).
+pub const MIN_CACHE_LIMIT_MB: u64 = 128;
+/// Largest accepted cache budget (100 GiB).
+pub const MAX_CACHE_LIMIT_MB: u64 = 102_400;
 
 fn default_skin() -> String {
     "gala-dark".to_string()
@@ -36,11 +69,21 @@ fn default_volume() -> f64 {
     1.0
 }
 
+fn default_cache_limit_mb() -> u64 {
+    2048
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             skin: default_skin(),
             volume: default_volume(),
+            cache_limit_mb: default_cache_limit_mb(),
+            scrobble: true,
+            remember_session: true,
+            crossfade_secs: 0,
+            audio_device: String::new(),
+            download_quality: default_download_quality(),
         }
     }
 }
@@ -56,7 +99,29 @@ impl Settings {
         } else {
             default_volume()
         };
+        self.cache_limit_mb = self
+            .cache_limit_mb
+            .clamp(MIN_CACHE_LIMIT_MB, MAX_CACHE_LIMIT_MB);
+        self.crossfade_secs = self.crossfade_secs.min(10);
+        self.audio_device = self.audio_device.trim().to_string();
+        if !matches!(
+            self.download_quality.as_str(),
+            "original" | "320" | "192" | "128"
+        ) {
+            self.download_quality = default_download_quality();
+        }
         self
+    }
+}
+
+/// Bitrate in bits per second for a download quality setting, or `None` to
+/// download the original file.
+pub fn download_bitrate(quality: &str) -> Option<u32> {
+    match quality {
+        "320" => Some(320_000),
+        "192" => Some(192_000),
+        "128" => Some(128_000),
+        _ => None,
     }
 }
 

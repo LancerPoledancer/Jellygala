@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, HeaderBar, Image, Label, Orientation, Overlay, Popover,
-    SearchEntry,
+    SearchEntry, ShortcutController,
 };
 
 use crate::jellyfin::api;
@@ -16,9 +16,9 @@ use crate::ui::components;
 use crate::ui::nav::{Navigator, Route, Section};
 use crate::ui::playback::PlaybackBar;
 use crate::ui::queue::QueuePanel;
-use crate::ui::settings::SettingsMenu;
+use crate::ui::settings::SettingsPanel;
 use crate::ui::sidebar::Sidebar;
-use crate::ui::{spawn_task, Notice, SnapshotBus};
+use crate::ui::{add_shortcut, spawn_task, Notice, SnapshotBus};
 
 const ART_CACHE_CAPACITY: usize = 96;
 
@@ -245,8 +245,17 @@ pub fn build(
         let notice = notice.clone();
         controller.set_on_error(move |message| notice(Some(message)));
     }
+    controller.restore_session();
     let art = ArtCache::new(ART_CACHE_CAPACITY);
-    let settings = SettingsMenu::new(manager, on_logout.clone());
+    let downloads = crate::downloads::Downloads::shared();
+    downloads.set_on_notice(notice.clone());
+    let settings = SettingsPanel::new(
+        window,
+        manager,
+        controller.clone(),
+        &session,
+        on_logout.clone(),
+    );
 
     // ----- header ----
 
@@ -296,14 +305,11 @@ pub fn build(
     {
         let state = manager.state();
         apply_sigil(&sigil, &state);
-        settings.refresh(&state);
         let sigil = sigil.downgrade();
-        let settings = settings.clone();
         manager.add_listener(move |state| {
             if let Some(sigil) = sigil.upgrade() {
                 apply_sigil(&sigil, state);
             }
-            settings.refresh(state);
         });
     }
 
@@ -516,6 +522,9 @@ pub fn build(
     overlay.add_overlay(&turntable);
     overlay.add_overlay(&queue.scrim);
     overlay.add_overlay(&queue.revealer);
+    // Settings sits above everything: opening it from the toolbar covers the
+    // page, the turntable, and the queue ledger.
+    overlay.add_overlay(&settings.root);
 
     navigator.open_root(Route::Home, Section::Home);
 
@@ -524,7 +533,88 @@ pub fn build(
     root.append(&overlay);
     root.set_vexpand(true);
     root.append(&playback.root);
+    root.add_controller(keyboard_shortcuts(window, &controller, &settings, &search));
     root
+}
+
+/// Keyboard bindings for the whole browse view. Space is left alone while a
+/// text field has focus so typing still inserts spaces.
+fn keyboard_shortcuts(
+    window: &gtk4::ApplicationWindow,
+    controller: &Rc<PlaybackController>,
+    settings: &SettingsPanel,
+    search: &SearchEntry,
+) -> ShortcutController {
+    let shortcuts = ShortcutController::new();
+
+    {
+        let controller = controller.clone();
+        let window = window.clone();
+        // Space belongs to the settings widgets (check buttons, dropdowns)
+        // while the overlay is open.
+        let settings_root = settings.root.downgrade();
+        add_shortcut(&shortcuts, "space", move || {
+            let settings_open = settings_root
+                .upgrade()
+                .map(|root| root.is_visible())
+                .unwrap_or(false);
+            if !settings_open && !focus_is_text(&window) {
+                controller.toggle();
+            }
+        });
+    }
+    {
+        let opener = settings.opener();
+        add_shortcut(&shortcuts, "<Control>comma", move || opener());
+    }
+    {
+        let controller = controller.clone();
+        add_shortcut(&shortcuts, "<Control>Left", move || controller.previous());
+    }
+    {
+        let controller = controller.clone();
+        add_shortcut(&shortcuts, "<Control>Right", move || controller.next());
+    }
+    {
+        let controller = controller.clone();
+        add_shortcut(&shortcuts, "<Control>Up", move || {
+            nudge_volume(&controller, 0.05)
+        });
+    }
+    {
+        let controller = controller.clone();
+        add_shortcut(&shortcuts, "<Control>Down", move || {
+            nudge_volume(&controller, -0.05)
+        });
+    }
+    {
+        let search = search.clone();
+        add_shortcut(&shortcuts, "<Control>l", move || {
+            search.grab_focus();
+        });
+    }
+    shortcuts
+}
+
+/// Whether keyboard shortcuts should defer to the focused widget.
+fn focus_is_text(window: &gtk4::ApplicationWindow) -> bool {
+    gtk4::prelude::GtkWindowExt::focus(window)
+        .map(|widget| {
+            widget.is::<gtk4::Entry>()
+                || widget.is::<gtk4::SearchEntry>()
+                || widget.is::<gtk4::SpinButton>()
+                || widget.is::<gtk4::TextView>()
+                || widget.is::<gtk4::Text>()
+        })
+        .unwrap_or(false)
+}
+
+fn nudge_volume(controller: &PlaybackController, delta: f64) {
+    let volume = (controller.volume() + delta).clamp(0.0, 1.0);
+    controller.set_volume(volume);
+    if let Err(err) = crate::config::update_settings(|settings| settings.volume = volume) {
+        eprintln!("warning: could not save the volume: {err:#}");
+    }
 }
 
 fn set_sigil(image: &Image, path: &std::path::Path) {

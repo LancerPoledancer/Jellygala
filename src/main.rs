@@ -1,6 +1,7 @@
 mod assets;
 mod audio_cache;
 mod config;
+mod downloads;
 mod jellyfin;
 mod playback_controller;
 mod player;
@@ -154,6 +155,9 @@ fn activate(app: &Application) {
     };
     let settings = config::load_settings();
     player.set_volume(settings.volume);
+    // Re-select the saved output device; it falls back silently when the
+    // device is gone.
+    player.restore_audio_device(&settings.audio_device);
 
     let builtin_root = match assets::prepare() {
         Ok(root) => root,

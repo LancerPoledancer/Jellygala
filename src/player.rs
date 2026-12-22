@@ -11,6 +11,32 @@ pub enum PlayerEvent {
     Error(String),
 }
 
+/// An audio output device offered by the system.
+pub struct AudioDevice {
+    pub name: String,
+    pub device: gst::Device,
+}
+
+/// Audio sinks the system currently offers (PipeWire, PulseAudio, ALSA, ...).
+/// Empty when GStreamer finds none or the monitor cannot start.
+pub fn audio_devices() -> Vec<AudioDevice> {
+    let monitor = gst::DeviceMonitor::new();
+    monitor.add_filter(Some("Audio/Sink"), Some(&gst::Caps::new_any()));
+    if monitor.start().is_err() {
+        return Vec::new();
+    }
+    let devices = monitor
+        .devices()
+        .into_iter()
+        .map(|device| AudioDevice {
+            name: device.display_name().to_string(),
+            device,
+        })
+        .collect();
+    monitor.stop();
+    devices
+}
+
 type EventHandler = Rc<RefCell<Option<Box<dyn Fn(PlayerEvent)>>>>;
 
 /// How far into a stream playback must be before a rate seek is attempted.
@@ -31,7 +57,10 @@ pub struct Player {
     authorization: Arc<Mutex<String>>,
     playing: Rc<Cell<bool>>,
     has_track: Cell<bool>,
+    /// User volume, before the transition fade.
     volume: Cell<f64>,
+    /// Transition multiplier (1.0 = no fade, 0.0 = silent).
+    fade: Cell<f64>,
     speed: Cell<f64>,
     applied_speed: Cell<f64>,
     /// Target of the last accepted seek. Until the position moves past it,
@@ -149,6 +178,7 @@ impl Player {
             playing,
             has_track: Cell::new(false),
             volume: Cell::new(1.0),
+            fade: Cell::new(1.0),
             speed: Cell::new(1.0),
             applied_speed: Cell::new(1.0),
             seek_target: Cell::new(None),
@@ -203,6 +233,7 @@ impl Player {
         self.playing.set(false);
         self.has_track.set(false);
         self.applied_speed.set(1.0);
+        self.set_fade(1.0);
         let _ = self.pipeline.set_state(gst::State::Null);
     }
 
@@ -219,13 +250,27 @@ impl Player {
     /// forwards it to whichever audio sink it creates; before a sink exists the
     /// property read-back is not authoritative.
     pub fn set_volume(&self, volume: f64) {
-        let volume = volume.clamp(0.0, 1.0);
-        self.volume.set(volume);
-        self.playbin.set_property("volume", volume);
+        self.volume.set(volume.clamp(0.0, 1.0));
+        self.apply_volume();
     }
 
     pub fn volume(&self) -> f64 {
         self.volume.get()
+    }
+
+    /// Applies a transition fade without touching the user's volume.
+    pub fn set_fade(&self, fade: f64) {
+        let fade = fade.clamp(0.0, 1.0);
+        if (fade - self.fade.get()).abs() < 0.001 {
+            return;
+        }
+        self.fade.set(fade);
+        self.apply_volume();
+    }
+
+    fn apply_volume(&self) {
+        self.playbin
+            .set_property("volume", self.volume.get() * self.fade.get());
     }
 
     /// Chooses the playback speed, where 1.0 is normal. Only stores it:
@@ -313,6 +358,38 @@ impl Player {
         self.pipeline
             .query_duration::<gst::ClockTime>()
             .map(|time| time.nseconds() / 100)
+    }
+
+    /// Routes audio to `device`, or back to the automatic sink when `None`.
+    /// Applies immediately; a running stream may renegotiate.
+    pub fn set_audio_device(&self, device: Option<&gst::Device>) -> Result<()> {
+        let element = match device {
+            Some(device) => device
+                .create_element(None)
+                .map_err(|err| anyhow!("creating the audio device: {err}"))?,
+            None => gst::ElementFactory::make("autoaudiosink")
+                .build()
+                .map_err(|err| anyhow!("creating the default audio sink: {err}"))?,
+        };
+        self.playbin.set_property("audio-sink", &element);
+        Ok(())
+    }
+
+    /// Re-applies a saved device by display name, falling back silently to
+    /// the default when it is gone (unplugged headphones, stopped daemon).
+    pub fn restore_audio_device(&self, name: &str) {
+        if name.is_empty() {
+            return;
+        }
+        let devices = audio_devices();
+        match devices.iter().find(|candidate| candidate.name == name) {
+            Some(device) => {
+                if let Err(err) = self.set_audio_device(Some(&device.device)) {
+                    eprintln!("warning: could not use audio device `{name}`: {err:#}");
+                }
+            }
+            None => eprintln!("warning: saved audio device `{name}` is not available"),
+        }
     }
 
     /// Seeks to `seconds`. Returns whether the seek was accepted.

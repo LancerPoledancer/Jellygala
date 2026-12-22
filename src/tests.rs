@@ -747,21 +747,31 @@ fn session_file_is_private_and_round_trips() {
     let settings = config::Settings {
         skin: "aurora".to_string(),
         volume: 0.37,
+        cache_limit_mb: 512,
+        ..config::Settings::default()
     };
     config::save_settings(&settings).expect("save settings");
     let loaded = config::load_settings();
     assert_eq!(loaded.skin, "aurora");
     assert!((loaded.volume - 0.37).abs() < 1e-9);
+    assert_eq!(loaded.cache_limit_mb, 512);
 
     // Out-of-range values are clamped rather than trusted.
     config::save_settings(&config::Settings {
         skin: "  ".to_string(),
         volume: 4.0,
+        cache_limit_mb: 1,
+        ..config::Settings::default()
     })
     .expect("save settings");
     let loaded = config::load_settings();
     assert_eq!(loaded.skin, "gala-dark");
     assert!((loaded.volume - 1.0).abs() < f64::EPSILON);
+    assert_eq!(
+        loaded.cache_limit_mb,
+        config::MIN_CACHE_LIMIT_MB,
+        "a tiny cache budget is raised to the minimum"
+    );
 
     let settings_path = temp_dir.join("jellygala").join("settings.toml");
     std::fs::write(&settings_path, "not toml at all").expect("corrupt settings");

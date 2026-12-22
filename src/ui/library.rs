@@ -11,8 +11,9 @@ use crate::jellyfin::api::{self, SearchResults, Track};
 use crate::jellyfin::client::Unauthorized;
 use crate::playback_controller::AlbumContext;
 use crate::ui::components::{
-    self, album_grid, artist_grid, back_button, build_track_list, clear_box, favorite_button,
-    hscroll, playlist_row, section_header, unique_recent_albums, PageHeader, TrackListOptions,
+    self, album_grid, artist_grid, back_button, build_track_list, clear_box, download_button,
+    favorite_button, hscroll, playlist_row, section_header, unique_recent_albums, PageHeader,
+    TrackListOptions,
 };
 use crate::ui::nav::{AlbumRef, PlaylistRef, Route, UiContext};
 use crate::ui::spawn_task;
@@ -64,6 +65,7 @@ pub fn build(ctx: &UiContext, route: &Route) -> gtk4::Widget {
         Route::LikedAlbums => liked_albums_page(ctx).upcast(),
         Route::Artists => artists_page(ctx).upcast(),
         Route::Albums => albums_page(ctx).upcast(),
+        Route::Downloads => crate::ui::offline::build(ctx).upcast(),
         Route::Album(album) => album_page(ctx, album).upcast(),
         Route::Artist { id, name } => artist_page(ctx, id, name).upcast(),
         Route::Playlist(playlist) => playlist_page(ctx, playlist).upcast(),
@@ -601,6 +603,11 @@ fn album_page(ctx: &UiContext, album_ref: &AlbumRef) -> ScrolledWindow {
                     }
                     actions.append(&play);
                     actions.append(&queue);
+                    actions.append(&download_button(
+                        &ctx_done.downloads,
+                        &ctx_done.client,
+                        tracks.clone(),
+                    ));
 
                     let list = build_track_list(
                         &ctx_done,
@@ -692,6 +699,11 @@ fn playlist_page(ctx: &UiContext, playlist: &PlaylistRef) -> ScrolledWindow {
                     }
                     actions.append(&play);
                     actions.append(&queue);
+                    actions.append(&download_button(
+                        &ctx_done.downloads,
+                        &ctx_done.client,
+                        tracks.clone(),
+                    ));
 
                     let delete = Button::with_label("Delete playlist");
                     delete.add_css_class("jg-btn");

@@ -126,6 +126,15 @@ impl Sidebar {
         buttons.push((Section::Albums, albums.clone()));
         list.append(&albums);
 
+        let downloads = Self::nav_button(
+            "folder-download-symbolic",
+            "Downloads",
+            nav,
+            Route::Downloads,
+        );
+        buttons.push((Section::Downloads, downloads.clone()));
+        list.append(&downloads);
+
         list.append(&heading("PLAYLISTS"));
         let playlist_box = GtkBox::new(Orientation::Vertical, 2);
         playlist_box.add_css_class("jg-sidebar-playlist-list");
@@ -169,6 +178,7 @@ impl Sidebar {
             Route::LikedAlbums => Section::LikedAlbums,
             Route::Artists => Section::Artists,
             Route::Albums => Section::Albums,
+            Route::Downloads => Section::Downloads,
             _ => Section::Home,
         };
         {

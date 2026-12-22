@@ -7,8 +7,10 @@
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
+
 /// Metadata needed to display and play one track.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackInfo {
     pub track_id: String,
     pub title: String,
@@ -22,14 +24,15 @@ pub struct TrackInfo {
 }
 
 /// A track in the queue with a stable identity used by shuffle bookkeeping.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueItem {
     pub uid: u64,
     pub track: TrackInfo,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum RepeatMode {
+    #[default]
     Off,
     All,
     One,
@@ -77,6 +80,23 @@ pub struct Removal {
     pub next: Option<QueueItem>,
 }
 
+/// Serialized queue contents, persisted with the playback session.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct QueueState {
+    #[serde(default)]
+    pub items: Vec<QueueItem>,
+    #[serde(default)]
+    pub current: Option<usize>,
+    #[serde(default)]
+    pub shuffle: bool,
+    #[serde(default)]
+    pub saved_order: Vec<u64>,
+    #[serde(default)]
+    pub repeat: RepeatMode,
+    #[serde(default)]
+    pub next_uid: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct Queue {
     items: Vec<QueueItem>,
@@ -106,6 +126,50 @@ impl Queue {
             next_uid: 0,
             rng_state: seed(),
         }
+    }
+
+    /// A serializable snapshot, used to restore the queue on the next launch.
+    pub fn state(&self) -> QueueState {
+        QueueState {
+            items: self.items.clone(),
+            current: self.current,
+            shuffle: self.shuffle,
+            saved_order: self.saved_order.clone(),
+            repeat: self.repeat,
+            next_uid: self.next_uid,
+        }
+    }
+
+    /// Replaces the queue with a previously saved snapshot. Out-of-range
+    /// indices and stale shuffle bookkeeping are dropped rather than trusted
+    /// (the file may have been edited by hand).
+    pub fn restore_state(&mut self, state: QueueState) {
+        self.items = state.items;
+        let len = self.items.len();
+        self.current =
+            state
+                .current
+                .filter(|index| *index < len)
+                .or(if len == 0 { None } else { Some(0) });
+        self.shuffle = state.shuffle;
+        self.repeat = state.repeat;
+
+        let uids: Vec<u64> = self.items.iter().map(|item| item.uid).collect();
+        self.saved_order = state
+            .saved_order
+            .into_iter()
+            .filter(|uid| uids.contains(uid))
+            .collect();
+        if self.saved_order.len() != uids.len() {
+            self.saved_order = uids;
+        }
+        self.next_uid = self
+            .items
+            .iter()
+            .map(|item| item.uid)
+            .max()
+            .unwrap_or(0)
+            .max(state.next_uid);
     }
 
     fn make_item(&mut self, track: TrackInfo) -> QueueItem {
@@ -664,5 +728,31 @@ mod tests {
         assert!(queue.jump(5).is_none());
         assert_eq!(queue.current_index(), Some(0));
         assert_eq!(queue.jump(1).unwrap().track.track_id, "b");
+    }
+
+    #[test]
+    fn state_round_trips_and_repairs_bad_indices() {
+        let mut queue = Queue::new();
+        queue.replace(vec![track("a"), track("b"), track("c")], 1);
+        queue.toggle_shuffle();
+        queue.cycle_repeat();
+        let state = queue.state();
+
+        let mut restored = Queue::new();
+        restored.restore_state(state);
+        assert_eq!(restored.items().len(), 3);
+        assert_eq!(restored.current_index(), Some(1));
+        assert!(restored.shuffle());
+        assert_eq!(restored.repeat(), RepeatMode::All);
+
+        // A hand-edited file with a stale index falls back to the first track.
+        let mut broken = Queue::new();
+        broken.replace(vec![track("a")], 0);
+        let mut state = broken.state();
+        state.current = Some(42);
+        state.saved_order = vec![999];
+        broken.restore_state(state);
+        assert_eq!(broken.current_index(), Some(0));
+        assert_eq!(broken.items()[0].track.track_id, "a");
     }
 }

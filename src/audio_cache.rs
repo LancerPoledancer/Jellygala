@@ -9,12 +9,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
-
-/// Default budget: a few hundred tracks.
-const DEFAULT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Shared byte counter for an in-flight cache download, used to draw the
 /// "loaded" portion of the seek rail.
@@ -47,7 +45,27 @@ impl DownloadProgress {
 #[derive(Debug, Clone)]
 pub struct AudioCache {
     root: PathBuf,
-    max_bytes: u64,
+    /// Shared so every clone (the controller, the settings window) sees a
+    /// budget change immediately.
+    max_bytes: Arc<AtomicU64>,
+}
+
+/// Removes half-written downloads left behind by an interrupted run. Only
+/// safe at startup, before any download can be in flight.
+pub fn remove_partial_files(root: &Path) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path
+            .file_name()
+            .map(|name| name.to_string_lossy().ends_with(".part"))
+            .unwrap_or(false)
+        {
+            let _ = fs::remove_file(&path);
+        }
+    }
 }
 
 impl AudioCache {
@@ -55,15 +73,89 @@ impl AudioCache {
         let root = directories::ProjectDirs::from("dev", "grayson", "jellygala")
             .map(|dirs| dirs.cache_dir().join("audio"))
             .unwrap_or_else(|| std::env::temp_dir().join("jellygala-audio"));
+        remove_partial_files(&root);
+        let max_bytes = crate::config::load_settings()
+            .cache_limit_mb
+            .saturating_mul(1024 * 1024);
         Self {
             root,
-            max_bytes: DEFAULT_MAX_BYTES,
+            max_bytes: Arc::new(AtomicU64::new(max_bytes)),
         }
     }
 
     #[cfg(test)]
     pub fn with_root(root: PathBuf, max_bytes: u64) -> Self {
-        Self { root, max_bytes }
+        Self {
+            root,
+            max_bytes: Arc::new(AtomicU64::new(max_bytes)),
+        }
+    }
+
+    /// Directory holding the cached streams.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Current budget in bytes.
+    pub fn max_bytes(&self) -> u64 {
+        self.max_bytes.load(Ordering::Relaxed)
+    }
+
+    /// Changes the budget and evicts anything above it right away.
+    pub fn set_max_bytes(&self, max_bytes: u64) {
+        self.max_bytes.store(max_bytes, Ordering::Relaxed);
+        self.prune();
+    }
+
+    /// Bytes and file count currently stored (in-flight `.part` files are not
+    /// counted: they are not usable cache entries).
+    pub fn usage(&self) -> (u64, usize) {
+        let Ok(entries) = fs::read_dir(&self.root) else {
+            return (0, 0);
+        };
+        let mut bytes = 0u64;
+        let mut files = 0usize;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path
+                .file_name()
+                .map(|name| name.to_string_lossy().ends_with(".part"))
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if metadata.is_file() {
+                bytes += metadata.len();
+                files += 1;
+            }
+        }
+        (bytes, files)
+    }
+
+    /// Removes every completed cache entry. In-flight downloads keep their
+    /// `.part` files and land normally when they finish.
+    pub fn clear(&self) -> usize {
+        let Ok(entries) = fs::read_dir(&self.root) else {
+            return 0;
+        };
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path
+                .file_name()
+                .map(|name| name.to_string_lossy().ends_with(".part"))
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            if path.is_file() && fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+        removed
     }
 
     /// Stable cache file for a track id. Jellyfin ids are hex-ish, but any
@@ -147,8 +239,9 @@ impl AudioCache {
             files.push((used, metadata.len(), path));
         }
         files.sort_by_key(|(used, ..)| *used);
+        let max_bytes = self.max_bytes();
         for (_, len, path) in files {
-            if total <= self.max_bytes {
+            if total <= max_bytes {
                 break;
             }
             if fs::remove_file(&path).is_ok() {
@@ -228,6 +321,44 @@ mod tests {
         write_file(&part, 1000, Duration::ZERO);
         cache.prune();
         assert!(part.is_file(), "an in-flight download must not be pruned");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn usage_counts_completed_entries_only() {
+        let root = temp_root("usage");
+        let cache = AudioCache::with_root(root.clone(), 1024);
+        write_file(&root.join("track-1"), 100, Duration::ZERO);
+        write_file(&root.join("track-2"), 200, Duration::ZERO);
+        write_file(&root.join("track-3.1.part"), 999, Duration::ZERO);
+
+        assert_eq!(cache.usage(), (300, 2));
+        assert_eq!(cache.clear(), 2, "clear removes completed entries");
+        assert_eq!(cache.usage(), (0, 0));
+        assert!(
+            root.join("track-3.1.part").is_file(),
+            "an in-flight download survives a cache clear"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lowering_the_budget_evicts_immediately() {
+        let root = temp_root("budget");
+        let cache = AudioCache::with_root(root.clone(), 10_000);
+        write_file(&root.join("old"), 400, Duration::from_secs(100));
+        write_file(&root.join("new"), 400, Duration::ZERO);
+        assert_eq!(cache.usage(), (800, 2));
+
+        // The budget is shared with clones, and the eviction is immediate.
+        let clone = cache.clone();
+        cache.set_max_bytes(500);
+        assert_eq!(clone.max_bytes(), 500);
+        assert_eq!(cache.usage(), (400, 1));
+        assert!(!root.join("old").is_file(), "the oldest entry goes first");
+        assert!(root.join("new").is_file());
 
         let _ = fs::remove_dir_all(&root);
     }

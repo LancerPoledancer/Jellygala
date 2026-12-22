@@ -752,6 +752,92 @@ popover.jg-menu checkbutton.jg-menu-check:hover {
   background-color: var(--jg-accent-wash);
 }
 
+/* ---------- Settings overlay ---------- */
+
+.jg-settings-overlay {
+  background-color: rgba(0, 0, 0, 0.55);
+  padding: 28px;
+}
+
+.jg-settings-panel {
+  background-color: var(--jg-panel);
+  border: 1px solid var(--jg-line-strong);
+  border-radius: var(--jg-panel-radius);
+  box-shadow: var(--jg-shadow);
+}
+
+.jg-settings-header {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--jg-line);
+}
+
+.jg-settings-content {
+  padding: 18px 20px 24px 20px;
+}
+
+.jg-settings-section {
+  margin-bottom: 22px;
+}
+
+.jg-settings-heading {
+  font-family: var(--jg-font-label);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: var(--jg-label-spacing);
+  text-transform: var(--jg-label-transform);
+  color: var(--jg-soft);
+}
+
+.jg-settings-body {
+  padding: 4px 0 0 0;
+}
+
+.jg-settings-row {
+  min-height: 28px;
+}
+
+.jg-settings-label {
+  color: var(--jg-text);
+  font-size: 13px;
+}
+
+.jg-settings-value {
+  font-size: 12px;
+  color: var(--jg-muted);
+}
+
+.jg-settings-path {
+  font-family: monospace;
+  font-size: 11px;
+  color: var(--jg-muted);
+}
+
+.jg-settings-note {
+  font-size: 11px;
+  color: var(--jg-muted);
+  margin-top: 2px;
+}
+
+.jg-settings-key {
+  font-family: monospace;
+  font-size: 11px;
+  color: var(--jg-soft);
+  background-color: var(--jg-sunken);
+  border: 1px solid var(--jg-line);
+  border-radius: 4px;
+  padding: 1px 7px;
+}
+
+.jg-settings-check {
+  min-height: 26px;
+  color: var(--jg-text);
+}
+
+button.jg-btn.jg-btn-danger {
+  color: var(--jg-danger);
+  border-color: var(--jg-danger);
+}
+
 /* ---------- Login ---------- */
 
 .jg-login {

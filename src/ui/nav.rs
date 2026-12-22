@@ -12,6 +12,7 @@ use std::rc::{Rc, Weak};
 use gtk4::prelude::*;
 use gtk4::Box as GtkBox;
 
+use crate::downloads::Downloads;
 use crate::jellyfin::api::{Album, Track};
 use crate::jellyfin::client::Client;
 use crate::playback_controller::PlaybackController;
@@ -62,6 +63,7 @@ pub enum Route {
     LikedAlbums,
     Artists,
     Albums,
+    Downloads,
     Album(AlbumRef),
     Artist { id: String, name: String },
     Playlist(PlaylistRef),
@@ -76,6 +78,7 @@ pub enum Section {
     LikedAlbums,
     Artists,
     Albums,
+    Downloads,
     Playlist(String),
 }
 
@@ -147,6 +150,7 @@ pub struct UiContext {
     pub on_logout: Rc<dyn Fn()>,
     pub nav: Rc<Navigator>,
     pub search: Rc<SearchModel>,
+    pub downloads: Rc<Downloads>,
 }
 
 impl UiContext {
@@ -171,6 +175,7 @@ pub struct Navigator {
     notice: Notice,
     on_logout: Rc<dyn Fn()>,
     search: Rc<SearchModel>,
+    downloads: Rc<Downloads>,
 }
 
 impl Navigator {
@@ -197,6 +202,7 @@ impl Navigator {
             notice,
             on_logout,
             search: Rc::new(SearchModel::new()),
+            downloads: Downloads::shared(),
         })
     }
 
@@ -279,6 +285,7 @@ impl Navigator {
             on_logout: self.on_logout.clone(),
             nav: self.clone(),
             search: self.search.clone(),
+            downloads: self.downloads.clone(),
         };
 
         let page: gtk4::Widget = match &route {

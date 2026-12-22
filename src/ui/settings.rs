@@ -1,100 +1,260 @@
-use std::cell::{Cell, RefCell};
-use std::rc::{Rc, Weak};
+//! Settings overlay.
+//!
+//! Opened from the gear in the toolbar as an overlay on top of the app (like
+//! the turntable), not a separate window. The content is rebuilt every time it
+//! opens, so every value shown is current.
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Button, CheckButton, Label, Orientation, Popover};
+use gtk4::{
+    AlertDialog, Align, Box as GtkBox, Button, CheckButton, DropDown, Label, Orientation,
+    PolicyType, ScrolledWindow, SpinButton,
+};
 
-use crate::skin::{SkinManager, SkinState};
+use crate::config::{self, Session, MAX_CACHE_LIMIT_MB, MIN_CACHE_LIMIT_MB};
+use crate::downloads::{DownloadWatch, Downloads};
+use crate::playback_controller::PlaybackController;
+use crate::skin::SkinManager;
+use crate::ui::add_shortcut;
+use crate::ui::offline::format_size;
 
-/// Header button that opens the settings menu: appearance, account, and any
-/// future app settings.
-///
-/// To add a setting: append a `heading(...)` + widgets block inside
-/// [`SettingsMenu::build`], separated from the previous group with `rule()`.
-/// Widgets that reflect live state should be plain `CheckButton`s named
-/// `skin-<id>` so `sync_checks` can keep them in sync, or be rebuilt by
-/// extending the `rebuild` condition in [`SettingsMenu::refresh`].
-pub struct SettingsMenu {
+const MIB: u64 = 1024 * 1024;
+
+/// Gear button in the toolbar plus the overlay it toggles.
+pub struct SettingsPanel {
     pub button: Button,
-    content: GtkBox,
-    manager: Weak<SkinManager>,
-    on_logout: Rc<dyn Fn()>,
-    built_skins: RefCell<Vec<String>>,
-    updating: Rc<Cell<bool>>,
+    pub root: GtkBox,
+    opener: Rc<dyn Fn()>,
 }
 
-impl SettingsMenu {
-    pub fn new(manager: &Rc<SkinManager>, on_logout: Rc<dyn Fn()>) -> Rc<Self> {
+/// Everything the overlay's widgets need. Cloned into signal handlers; it only
+/// holds weak references back to the widgets and the window, so no cycles.
+#[derive(Clone)]
+struct SettingsData {
+    main_window: glib::WeakRef<gtk4::ApplicationWindow>,
+    manager: std::rc::Weak<SkinManager>,
+    controller: Rc<PlaybackController>,
+    session: Session,
+    on_logout: Rc<dyn Fn()>,
+    downloads: Rc<Downloads>,
+}
+
+impl SettingsPanel {
+    pub fn new(
+        main_window: &gtk4::ApplicationWindow,
+        manager: &Rc<SkinManager>,
+        controller: Rc<PlaybackController>,
+        session: &Session,
+        on_logout: Rc<dyn Fn()>,
+    ) -> Self {
+        let main = glib::WeakRef::new();
+        main.set(Some(main_window));
+        let data = SettingsData {
+            main_window: main,
+            manager: Rc::downgrade(manager),
+            controller,
+            session: session.clone(),
+            on_logout,
+            downloads: Downloads::shared(),
+        };
+        let (root, opener) = data.build();
+
         let button = Button::builder()
             .icon_name("emblem-system-symbolic")
             .tooltip_text("Settings")
             .build();
         button.add_css_class("jg-icon-btn");
-
-        let content = GtkBox::new(Orientation::Vertical, 2);
-        let popover = Popover::new();
-        popover.add_css_class("jg-menu");
-        popover.set_has_arrow(false);
-        popover.set_child(Some(&content));
-        popover.set_parent(&button);
-
         {
-            let popover = popover.clone();
-            button.connect_clicked(move |_| popover.popup());
+            let opener = opener.clone();
+            button.connect_clicked(move |_| opener());
         }
 
-        Rc::new(Self {
+        Self {
             button,
-            content,
-            manager: Rc::downgrade(manager),
-            on_logout,
-            built_skins: RefCell::new(Vec::new()),
-            updating: Rc::new(Cell::new(false)),
-        })
-    }
-
-    pub fn refresh(&self, state: &SkinState) {
-        let ids: Vec<String> = state.skins.iter().map(|skin| skin.id.clone()).collect();
-        let rebuild = *self.built_skins.borrow() != ids;
-        if rebuild {
-            self.build(state);
-        } else {
-            self.sync_checks(state);
+            root,
+            opener,
         }
     }
 
-    fn sync_checks(&self, state: &SkinState) {
-        self.updating.set(true);
-        let mut child = self.content.first_child();
-        while let Some(widget) = child {
-            let next = widget.next_sibling();
-            if let Some(check) = widget.downcast_ref::<CheckButton>() {
-                let name = check.widget_name();
-                if let Some(id) = name.strip_prefix("skin-") {
-                    if !id.is_empty() {
-                        check.set_active(id == state.skin.id);
-                    }
+    /// Toggles the overlay; used by the keyboard shortcut.
+    pub fn opener(&self) -> Rc<dyn Fn()> {
+        self.opener.clone()
+    }
+}
+
+impl SettingsData {
+    /// Builds the overlay layer and the callback that opens it.
+    fn build(&self) -> (GtkBox, Rc<dyn Fn()>) {
+        let root = GtkBox::new(Orientation::Vertical, 0);
+        root.add_css_class("jg-settings-overlay");
+        root.set_hexpand(true);
+        root.set_vexpand(true);
+        root.set_visible(false);
+
+        let panel = GtkBox::new(Orientation::Vertical, 0);
+        panel.add_css_class("jg-settings-panel");
+        panel.set_halign(Align::Center);
+        panel.set_valign(Align::Fill);
+        panel.set_vexpand(true);
+        panel.set_size_request(760, -1);
+        root.append(&panel);
+
+        let header = GtkBox::new(Orientation::Horizontal, 8);
+        header.add_css_class("jg-settings-header");
+        let title = Label::builder()
+            .label("Settings")
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        title.add_css_class("jg-wordmark");
+        let close = Button::builder()
+            .icon_name("window-close-symbolic")
+            .tooltip_text("Close settings")
+            .build();
+        close.add_css_class("jg-icon-btn");
+        {
+            let root = root.downgrade();
+            close.connect_clicked(move |_| {
+                if let Some(root) = root.upgrade() {
+                    root.set_visible(false);
                 }
-            }
-            child = next;
+            });
         }
-        self.updating.set(false);
+        header.append(&title);
+        header.append(&close);
+        panel.append(&header);
+
+        let scrolled = ScrolledWindow::new();
+        scrolled.set_policy(PolicyType::Never, PolicyType::Automatic);
+        scrolled.set_vexpand(true);
+        let content = GtkBox::new(Orientation::Vertical, 0);
+        content.add_css_class("jg-settings-content");
+        scrolled.set_child(Some(&content));
+        panel.append(&scrolled);
+
+        // Tear the sections down when the overlay closes so their live
+        // subscriptions and refresh timers end with it. Deferred: a section
+        // callback (e.g. Log out) may be what hides the overlay. A generation
+        // check keeps a fast close-and-reopen from clearing the new sections.
+        let generation = Rc::new(std::cell::Cell::new(0u64));
+        {
+            let content = content.downgrade();
+            let generation_for_hide = generation.clone();
+            root.connect_hide(move |_| {
+                let content = content.clone();
+                let expected = generation_for_hide.get();
+                let generation = generation_for_hide.clone();
+                glib::idle_add_local_once(move || {
+                    if generation.get() != expected {
+                        return;
+                    }
+                    if let Some(content) = content.upgrade() {
+                        while let Some(child) = content.first_child() {
+                            content.remove(&child);
+                        }
+                    }
+                });
+            });
+        }
+
+        // A click on the dimmed area outside the panel closes the overlay.
+        {
+            let root_weak = root.downgrade();
+            let panel_weak = panel.downgrade();
+            let gesture = gtk4::GestureClick::new();
+            gesture.connect_pressed(move |_, _, x, y| {
+                let (Some(root), Some(panel)) = (root_weak.upgrade(), panel_weak.upgrade()) else {
+                    return;
+                };
+                let Some(target) = root.pick(x, y, gtk4::PickFlags::DEFAULT) else {
+                    return;
+                };
+                let inside_panel = target == panel || panel.is_ancestor(&target);
+                if !inside_panel {
+                    root.set_visible(false);
+                }
+            });
+            root.add_controller(gesture);
+        }
+        {
+            let shortcuts = gtk4::ShortcutController::new();
+            {
+                let root = root.downgrade();
+                add_shortcut(&shortcuts, "Escape", move || {
+                    if let Some(root) = root.upgrade() {
+                        root.set_visible(false);
+                    }
+                });
+            }
+            root.add_controller(shortcuts);
+        }
+
+        let opener = {
+            let data = self.clone();
+            let root = root.downgrade();
+            let content = content.downgrade();
+            let close = close.downgrade();
+            let generation = generation.clone();
+            Rc::new(move || {
+                let (Some(root), Some(content)) = (root.upgrade(), content.upgrade()) else {
+                    return;
+                };
+                if root.is_visible() {
+                    root.set_visible(false);
+                    return;
+                }
+                generation.set(generation.get().wrapping_add(1));
+                while let Some(child) = content.first_child() {
+                    content.remove(&child);
+                }
+                data.fill(&content, &root);
+                root.set_visible(true);
+                if let Some(close) = close.upgrade() {
+                    close.grab_focus();
+                }
+            })
+        };
+        (root, opener)
     }
 
-    fn build(&self, state: &SkinState) {
-        self.updating.set(true);
-        while let Some(child) = self.content.first_child() {
-            self.content.remove(&child);
-        }
+    /// Rebuilds the settings sections inside the overlay.
+    fn fill(&self, content: &GtkBox, root: &GtkBox) {
+        content.append(&self.appearance_section());
+        content.append(&self.playback_section());
+        content.append(&self.audio_section());
+        content.append(&self.cache_section());
+        content.append(&self.downloads_section());
+        content.append(&self.shortcuts_section());
+        content.append(&self.account_section(root));
 
-        // ----- Appearance -----
+        let about = Label::builder()
+            .label(format!(
+                "Jellygala {} · a Jellyfin music player",
+                env!("CARGO_PKG_VERSION")
+            ))
+            .xalign(0.0)
+            .build();
+        about.add_css_class("jg-settings-note");
+        content.append(&about);
+    }
 
-        self.content.append(&heading("Skin"));
+    // ----- appearance -----
+
+    fn appearance_section(&self) -> GtkBox {
+        let (section, body) = section("Appearance");
+        let Some(manager) = self.manager.upgrade() else {
+            body.append(&note("The skin manager is unavailable."));
+            return section;
+        };
+        let state = manager.state();
+
         let mut group: Option<CheckButton> = None;
         for skin in &state.skins {
             let check = CheckButton::with_label(&skin.name);
-            check.add_css_class("jg-menu-check");
-            check.set_widget_name(&format!("skin-{}", skin.id));
+            check.add_css_class("jg-settings-check");
             let tooltip = if !skin.description.is_empty() {
                 skin.description.clone()
             } else if !skin.author.is_empty() {
@@ -111,75 +271,518 @@ impl SettingsMenu {
                 group = Some(check.clone());
             }
             check.set_active(skin.id == state.skin.id);
-            let manager = self.manager.clone();
+            let manager = Rc::downgrade(&manager);
             let id = skin.id.clone();
-            let updating = self.updating.clone();
             check.connect_toggled(move |check| {
-                if updating.get() || !check.is_active() {
+                if !check.is_active() {
                     return;
                 }
                 if let Some(manager) = manager.upgrade() {
                     manager.set_skin(&id);
                 }
             });
-            self.content.append(&check);
+            body.append(&check);
         }
 
-        self.content.append(&rule());
-
+        let actions = GtkBox::new(Orientation::Horizontal, 8);
         let reload = Button::with_label("Reload skin");
-        reload.add_css_class("jg-menu-item");
+        reload.add_css_class("jg-btn");
         {
-            let manager = self.manager.clone();
-            reload.connect_clicked(move |_| {
-                if let Some(manager) = manager.upgrade() {
-                    manager.reload();
-                }
-            });
+            let manager = manager.clone();
+            reload.connect_clicked(move |_| manager.reload());
         }
-        self.content.append(&reload);
-
         let folder = Button::with_label("Open skins folder");
-        folder.add_css_class("jg-menu-item");
+        folder.add_css_class("jg-btn");
         {
-            let manager = self.manager.clone();
-            folder.connect_clicked(move |_| {
-                if let Some(manager) = manager.upgrade() {
-                    manager.open_skins_folder();
+            let manager = manager.clone();
+            folder.connect_clicked(move |_| manager.open_skins_folder());
+        }
+        actions.append(&reload);
+        actions.append(&folder);
+        body.append(&actions);
+        section
+    }
+
+    // ----- playback -----
+
+    fn playback_section(&self) -> GtkBox {
+        let (section, body) = section("Playback");
+        let settings = config::load_settings();
+
+        let remember = CheckButton::with_label("Remember the queue and position");
+        remember.add_css_class("jg-settings-check");
+        remember.set_tooltip_text(Some("Restore the last queue when Jellygala starts"));
+        remember.set_active(settings.remember_session);
+        {
+            let controller = self.controller.clone();
+            remember.connect_toggled(move |check| {
+                let enabled = check.is_active();
+                save(|settings| settings.remember_session = enabled);
+                controller.set_remember_session(enabled);
+            });
+        }
+        body.append(&remember);
+
+        let scrobble = CheckButton::with_label("Report plays to Jellyfin");
+        scrobble.add_css_class("jg-settings-check");
+        scrobble.set_tooltip_text(Some(
+            "Send now-playing, progress, and scrobbles for played tracks",
+        ));
+        scrobble.set_active(settings.scrobble);
+        {
+            let controller = self.controller.clone();
+            scrobble.connect_toggled(move |check| {
+                let enabled = check.is_active();
+                save(|settings| settings.scrobble = enabled);
+                controller.set_scrobbling(enabled);
+            });
+        }
+        body.append(&scrobble);
+
+        let crossfade = DropDown::from_strings(&["Off", "2 seconds", "4 seconds", "6 seconds"]);
+        let index = match settings.crossfade_secs {
+            0 => 0,
+            1..=2 => 1,
+            3..=4 => 2,
+            _ => 3,
+        };
+        crossfade.set_selected(index);
+        crossfade.set_tooltip_text(Some("Fade the end of a track out and the next one in"));
+        {
+            let controller = self.controller.clone();
+            crossfade.connect_selected_notify(move |drop| {
+                let seconds = [0u64, 2, 4, 6][drop.selected().min(3) as usize];
+                save(|settings| settings.crossfade_secs = seconds);
+                controller.set_crossfade(seconds);
+            });
+        }
+        body.append(&value_row("Crossfade", &crossfade));
+        section
+    }
+
+    // ----- audio output -----
+
+    fn audio_section(&self) -> GtkBox {
+        let (section, body) = section("Audio output");
+        let current = config::load_settings().audio_device;
+        let devices = crate::player::audio_devices();
+        let has_current = devices.iter().any(|device| device.name == current);
+
+        let default = CheckButton::with_label("System default");
+        default.add_css_class("jg-settings-check");
+        default.set_active(current.is_empty() || !has_current);
+        {
+            let controller = self.controller.clone();
+            default.connect_toggled(move |check| {
+                if !check.is_active() {
+                    return;
+                }
+                save(|settings| settings.audio_device.clear());
+                if let Err(err) = controller.set_audio_device(None) {
+                    eprintln!("warning: could not switch to the default audio output: {err:#}");
                 }
             });
         }
-        self.content.append(&folder);
+        body.append(&default);
 
-        // ----- Account -----
+        for device in devices {
+            let name = device.name.clone();
+            let check = CheckButton::with_label(&name);
+            check.add_css_class("jg-settings-check");
+            check.set_group(Some(&default));
+            check.set_active(name == current);
+            {
+                let controller = self.controller.clone();
+                let saved_name = name.clone();
+                let device = device.device;
+                check.connect_toggled(move |check| {
+                    if !check.is_active() {
+                        return;
+                    }
+                    save(|settings| settings.audio_device = saved_name.clone());
+                    if let Err(err) = controller.set_audio_device(Some(&device)) {
+                        eprintln!("warning: could not switch audio output: {err:#}");
+                    }
+                });
+            }
+            body.append(&check);
+        }
+        if !has_current && !current.is_empty() {
+            body.append(&note(&format!(
+                "The saved device “{current}” is not connected; using the system default."
+            )));
+        }
+        section
+    }
 
-        self.content.append(&rule());
-        self.content.append(&heading("Account"));
+    // ----- keyboard shortcuts -----
+
+    fn shortcuts_section(&self) -> GtkBox {
+        let (section, body) = section("Keyboard shortcuts");
+        for (keys, action) in [
+            ("Space", "Play / pause"),
+            ("Ctrl+,", "Open settings"),
+            ("Ctrl+← / →", "Previous / next track"),
+            ("Ctrl+↑ / ↓", "Volume up / down"),
+            ("Ctrl+L", "Focus the search field"),
+            ("Esc", "Close settings"),
+        ] {
+            body.append(&shortcut_row(keys, action));
+        }
+        section
+    }
+
+    // ----- replay cache -----
+
+    fn cache_section(&self) -> GtkBox {
+        let (section, body) = section("Song cache");
+        let cache = self.controller.audio_cache();
+
+        let usage = Label::builder().label("").xalign(0.0).wrap(true).build();
+        usage.add_css_class("jg-settings-value");
+
+        let open = Button::with_label("Open");
+        open.add_css_class("jg-btn");
+        {
+            let path = cache.root().to_path_buf();
+            let usage = usage.downgrade();
+            open.connect_clicked(move |_| {
+                if let Err(err) = open_path(&path) {
+                    if let Some(usage) = usage.upgrade() {
+                        usage.set_label(&format!("Could not open the cache folder: {err}"));
+                    }
+                }
+            });
+        }
+        body.append(&path_row(
+            "Location",
+            &cache.root().display().to_string(),
+            &open,
+        ));
+        body.append(&usage);
+
+        let update_usage = {
+            let cache = cache.clone();
+            let usage = usage.downgrade();
+            move || {
+                if let Some(usage) = usage.upgrade() {
+                    let (bytes, files) = cache.usage();
+                    usage.set_label(&format!(
+                        "{} in use across {} cached track{} · budget {}",
+                        format_size(bytes),
+                        files,
+                        if files == 1 { "" } else { "s" },
+                        format_size(cache.max_bytes())
+                    ));
+                }
+            }
+        };
+        update_usage();
+        // Playback keeps caching in the background, so keep the number live
+        // while the overlay is open; the source ends with the label.
+        {
+            let update_usage = update_usage.clone();
+            let usage = usage.downgrade();
+            glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
+                if usage.upgrade().is_none() {
+                    return glib::ControlFlow::Break;
+                }
+                update_usage();
+                glib::ControlFlow::Continue
+            });
+        }
+
+        let limit =
+            SpinButton::with_range(MIN_CACHE_LIMIT_MB as f64, MAX_CACHE_LIMIT_MB as f64, 128.0);
+        limit.add_css_class("jg-settings-limit");
+        limit.set_value((cache.max_bytes() / MIB).max(1) as f64);
+        limit.set_tooltip_text(Some(
+            "How much disk the replay cache may use. Downloads are stored separately.",
+        ));
+        {
+            let cache = cache.clone();
+            let update_usage = update_usage.clone();
+            let usage = usage.downgrade();
+            limit.connect_value_changed(move |limit| {
+                let mib = limit.value() as u64;
+                match config::update_settings(|settings| settings.cache_limit_mb = mib) {
+                    Ok(settings) => {
+                        cache.set_max_bytes(settings.cache_limit_mb.saturating_mul(MIB));
+                        update_usage();
+                    }
+                    Err(err) => {
+                        if let Some(usage) = usage.upgrade() {
+                            usage.set_label(&format!("Could not save the cache limit: {err:#}"));
+                        }
+                    }
+                }
+            });
+        }
+        let limit_row = GtkBox::new(Orientation::Horizontal, 8);
+        let limit_label = Label::builder()
+            .label("Storage limit")
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        limit_label.add_css_class("jg-settings-label");
+        let unit = Label::new(Some("MiB"));
+        unit.add_css_class("jg-settings-value");
+        limit_row.append(&limit_label);
+        limit_row.append(&limit);
+        limit_row.append(&unit);
+        body.append(&limit_row);
+
+        let clear = Button::with_label("Clear cache");
+        clear.add_css_class("jg-btn");
+        {
+            let cache = cache.clone();
+            let update_usage = update_usage.clone();
+            clear.connect_clicked(move |_| {
+                cache.clear();
+                update_usage();
+            });
+        }
+        body.append(&clear);
+
+        let hint = note(
+            "Played tracks are cached here so replays, seeks, and speed changes run from disk. \
+             The cache is disposable and evicts the least recently used tracks.",
+        );
+        body.append(&hint);
+        section
+    }
+
+    // ----- downloads -----
+
+    fn downloads_section(&self) -> GtkBox {
+        let (section, body) = section("Downloads");
+        let downloads = self.downloads.clone();
+
+        let usage = Label::builder().label("").xalign(0.0).wrap(true).build();
+        usage.add_css_class("jg-settings-value");
+
+        let open = Button::with_label("Open");
+        open.add_css_class("jg-btn");
+        {
+            let downloads = downloads.clone();
+            open.connect_clicked(move |_| downloads.open_folder());
+        }
+        body.append(&path_row(
+            "Location",
+            &downloads.root().display().to_string(),
+            &open,
+        ));
+        body.append(&usage);
+
+        let refresh = {
+            let downloads = downloads.clone();
+            let usage = usage.downgrade();
+            move || {
+                if let Some(usage) = usage.upgrade() {
+                    let (bytes, count) = downloads.usage();
+                    let active = downloads.active_count();
+                    let suffix = if active > 0 {
+                        format!(" · {active} downloading")
+                    } else {
+                        String::new()
+                    };
+                    usage.set_label(&format!(
+                        "{} in {} downloaded track{}{}",
+                        format_size(bytes),
+                        count,
+                        if count == 1 { "" } else { "s" },
+                        suffix
+                    ));
+                }
+            }
+        };
+        refresh();
+        let watch = downloads.watch(refresh);
+        keep_watch_with(&usage, watch);
+
+        let quality = DropDown::from_strings(&["Original", "320 kbps", "192 kbps", "128 kbps"]);
+        let qualities = ["original", "320", "192", "128"];
+        let current = config::load_settings().download_quality;
+        let index = qualities
+            .iter()
+            .position(|quality| *quality == current)
+            .unwrap_or(0);
+        quality.set_selected(index as u32);
+        quality.set_tooltip_text(Some(
+            "Bitrate for new downloads. Lower bitrates are transcoded by the server to save space.",
+        ));
+        quality.connect_selected_notify(move |drop| {
+            let quality = qualities[drop.selected().min(3) as usize];
+            save(|settings| settings.download_quality = quality.to_string());
+        });
+        body.append(&value_row("Download quality", &quality));
+
+        let remove = Button::with_label("Remove all downloads");
+        remove.add_css_class("jg-btn");
+        remove.add_css_class("jg-btn-danger");
+        {
+            let downloads = downloads.clone();
+            let main_window = self.main_window.upgrade();
+            remove.connect_clicked(move |_| {
+                let Some(parent) = main_window.as_ref() else {
+                    return;
+                };
+                let dialog = AlertDialog::builder()
+                    .modal(true)
+                    .message("Remove all downloads?")
+                    .detail("Every downloaded track is deleted from disk. The replay cache is not touched.")
+                    .buttons(["Cancel", "Remove"])
+                    .cancel_button(0)
+                    .default_button(0)
+                    .build();
+                let downloads = downloads.clone();
+                dialog.choose(Some(parent), None::<&gtk4::gio::Cancellable>, move |choice| {
+                    if matches!(choice, Ok(1)) {
+                        downloads.clear();
+                    }
+                });
+            });
+        }
+        body.append(&remove);
+
+        let hint =
+            note("Downloaded tracks are kept until you remove them and play without a connection.");
+        body.append(&hint);
+        section
+    }
+
+    // ----- account -----
+
+    fn account_section(&self, root: &GtkBox) -> GtkBox {
+        let (section, body) = section("Account");
+
+        let server = Label::builder()
+            .label(&self.session.server_url)
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build();
+        server.add_css_class("jg-settings-value");
+        body.append(&value_row("Server", &server));
+
+        let user = Label::builder()
+            .label(if self.session.username.is_empty() {
+                self.session.user_id.as_str()
+            } else {
+                self.session.username.as_str()
+            })
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build();
+        user.add_css_class("jg-settings-value");
+        body.append(&value_row("Signed in as", &user));
 
         let logout = Button::with_label("Log out");
-        logout.add_css_class("jg-menu-item");
+        logout.add_css_class("jg-btn");
         {
+            let root = root.downgrade();
             let on_logout = self.on_logout.clone();
-            logout.connect_clicked(move |_| on_logout());
+            logout.connect_clicked(move |_| {
+                if let Some(root) = root.upgrade() {
+                    root.set_visible(false);
+                }
+                on_logout();
+            });
         }
-        self.content.append(&logout);
-
-        *self.built_skins.borrow_mut() = state.skins.iter().map(|skin| skin.id.clone()).collect();
-        self.updating.set(false);
+        body.append(&logout);
+        section
     }
 }
 
-fn heading(text: &str) -> Label {
-    let label = Label::builder().label(text).xalign(0.0).build();
-    label.add_css_class("jg-menu-heading");
+/// Keeps a download subscription alive with the usage label, releasing it
+/// when the label is destroyed (the overlay content is rebuilt on each open).
+fn keep_watch_with(label: &Label, watch: DownloadWatch) {
+    let slot = Rc::new(RefCell::new(Some(watch)));
+    label.connect_destroy(move |_| {
+        slot.borrow_mut().take();
+    });
+}
+
+fn section(title: &str) -> (GtkBox, GtkBox) {
+    let outer = GtkBox::new(Orientation::Vertical, 6);
+    outer.add_css_class("jg-settings-section");
+    let heading = Label::builder().label(title).xalign(0.0).build();
+    heading.add_css_class("jg-settings-heading");
+    let body = GtkBox::new(Orientation::Vertical, 8);
+    body.add_css_class("jg-settings-body");
+    outer.append(&heading);
+    outer.append(&body);
+    (outer, body)
+}
+
+fn value_row(label: &str, value: &impl IsA<gtk4::Widget>) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 10);
+    row.add_css_class("jg-settings-row");
+    let text = Label::builder().label(label).xalign(0.0).build();
+    text.add_css_class("jg-settings-label");
+    row.append(&text);
+    row.append(value);
+    row
+}
+
+fn path_row(label: &str, path: &str, action: &Button) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 10);
+    row.add_css_class("jg-settings-row");
+    let text = Label::builder()
+        .label(label)
+        .xalign(0.0)
+        .valign(gtk4::Align::Center)
+        .build();
+    text.add_css_class("jg-settings-label");
+    let value = Label::builder()
+        .label(path)
+        .xalign(0.0)
+        .hexpand(true)
+        .selectable(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::Middle)
+        .valign(gtk4::Align::Center)
+        .build();
+    value.add_css_class("jg-settings-path");
+    row.append(&text);
+    row.append(&value);
+    row.append(action);
+    row
+}
+
+fn note(text: &str) -> Label {
+    let label = Label::builder().label(text).xalign(0.0).wrap(true).build();
+    label.add_css_class("jg-settings-note");
     label
 }
 
-fn rule() -> GtkBox {
-    let rule = GtkBox::new(Orientation::Horizontal, 0);
-    rule.add_css_class("jg-rule");
-    rule.set_size_request(-1, 1);
-    rule.set_margin_top(4);
-    rule.set_margin_bottom(4);
-    rule
+fn shortcut_row(keys: &str, action: &str) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 10);
+    row.add_css_class("jg-settings-row");
+    let label = Label::builder()
+        .label(action)
+        .xalign(0.0)
+        .hexpand(true)
+        .build();
+    label.add_css_class("jg-settings-label");
+    let key = Label::new(Some(keys));
+    key.add_css_class("jg-settings-key");
+    row.append(&label);
+    row.append(&key);
+    row
+}
+
+/// Persists one setting, reporting failures on stderr.
+fn save(update: impl FnOnce(&mut config::Settings)) {
+    if let Err(err) = config::update_settings(update) {
+        eprintln!("warning: could not save settings: {err:#}");
+    }
+}
+
+/// Opens `path` in the user's file manager.
+fn open_path(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|err| format!("{err}"))?;
+    let uri = gtk4::gio::File::for_path(path).uri();
+    gtk4::gio::AppInfo::launch_default_for_uri(&uri, None::<&gtk4::gio::AppLaunchContext>)
+        .map_err(|err| err.to_string())
 }

@@ -125,6 +125,20 @@ impl Client {
         destination: &std::path::Path,
         progress: &crate::audio_cache::DownloadProgress,
     ) -> Result<()> {
+        self.download_stream_at(item_id, destination, progress, None)
+            .await
+    }
+
+    /// Like [`download_stream`](Self::download_stream), but when `bitrate` is
+    /// set the server transcodes to MP3 at that bitrate instead of sending the
+    /// original file. Used for space-saving offline downloads.
+    pub async fn download_stream_at(
+        &self,
+        item_id: &str,
+        destination: &std::path::Path,
+        progress: &crate::audio_cache::DownloadProgress,
+        bitrate: Option<u32>,
+    ) -> Result<()> {
         use tokio::io::AsyncWriteExt;
 
         if let Some(parent) = destination.parent() {
@@ -132,7 +146,13 @@ impl Client {
                 .await
                 .with_context(|| format!("creating {}", parent.display()))?;
         }
-        let url = self.stream_url(item_id);
+        let url = match bitrate {
+            Some(bps) => format!(
+                "{}/audio/{}/stream?static=false&audioCodec=mp3&audioBitrate={bps}",
+                self.base_url, item_id
+            ),
+            None => self.stream_url(item_id),
+        };
         let mut response = self
             .http
             .get(&url)

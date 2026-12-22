@@ -7,6 +7,7 @@ pub mod library;
 pub mod login;
 pub mod lyrics;
 pub mod nav;
+pub mod offline;
 pub mod playback;
 pub mod queue;
 pub mod settings;
@@ -38,6 +39,23 @@ pub fn prefers_light(widget: &gtk4::Widget) -> bool {
         + 0.7152 * f64::from(color.green())
         + 0.0722 * f64::from(color.blue());
     luminance < 0.5
+}
+
+/// Adds one keyboard accelerator to a shortcut controller.
+pub fn add_shortcut(
+    controller: &gtk4::ShortcutController,
+    accelerator: &str,
+    action: impl Fn() + 'static,
+) {
+    let Some(trigger) = gtk4::ShortcutTrigger::parse_string(accelerator) else {
+        eprintln!("warning: unknown keyboard shortcut `{accelerator}`");
+        return;
+    };
+    let action = gtk4::CallbackAction::new(move |_, _| {
+        action();
+        glib::Propagation::Stop
+    });
+    controller.add_shortcut(gtk4::Shortcut::new(Some(trigger), Some(action)));
 }
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();

@@ -1,5 +1,5 @@
 use gtk4::prelude::*;
-use gtk4::{accessible, ApplicationWindow, Box as GtkBox, Button, HeaderBar, Image, Orientation};
+use gtk4::{accessible, Box as GtkBox, Button, HeaderBar, Image, Orientation};
 
 /// Builds the GNOME/macOS-style circular window controls in the canonical
 /// close, minimize, maximize order.
@@ -7,7 +7,7 @@ use gtk4::{accessible, ApplicationWindow, Box as GtkBox, Button, HeaderBar, Imag
 /// The glyphs are plain `GtkImage`s with per-symbol CSS classes
 /// (`jg-window-glyph-close`, `-minimize`, `-maximize`), so size, colour, and
 /// optical offsets are all controlled from the skin stylesheet.
-pub fn controls(window: &ApplicationWindow) -> GtkBox {
+pub fn controls<W: IsA<gtk4::Window> + Clone + 'static>(window: &W) -> GtkBox {
     let box_ = GtkBox::new(Orientation::Horizontal, 4);
     box_.add_css_class("jg-window-controls");
     box_.set_valign(gtk4::Align::Center);
@@ -66,7 +66,7 @@ pub fn controls(window: &ApplicationWindow) -> GtkBox {
 
 /// Replaces the built-in title buttons on a header bar with the custom
 /// circular controls on the leading side.
-pub fn attach(header: &HeaderBar, window: &ApplicationWindow) {
+pub fn attach<W: IsA<gtk4::Window> + Clone + 'static>(header: &HeaderBar, window: &W) {
     header.set_show_title_buttons(false);
     let box_ = controls(window);
     header.pack_start(&box_);

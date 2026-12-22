@@ -345,6 +345,9 @@ pub struct TrackListOptions {
     pub show_artist: bool,
     pub thumbnails: bool,
     pub remove_on_unfavorite: bool,
+    /// Hides the favorite heart and server-only actions, for lists that must
+    /// keep working without a connection (the downloads page).
+    pub offline: bool,
     pub source: PlaybackSource,
     pub on_tracks_changed: Option<Rc<dyn Fn(usize)>>,
     /// When set, every row gets a remove button that drops the row and hands
@@ -359,6 +362,7 @@ impl TrackListOptions {
             show_artist: true,
             thumbnails: true,
             remove_on_unfavorite: false,
+            offline: false,
             source: PlaybackSource::Mixed,
             on_tracks_changed: None,
             on_remove: None,
@@ -371,9 +375,19 @@ impl TrackListOptions {
             show_artist: false,
             thumbnails: false,
             remove_on_unfavorite: false,
+            offline: false,
             source: PlaybackSource::Album(context),
             on_tracks_changed: None,
             on_remove: None,
+        }
+    }
+
+    /// A local-only list: no hearts, no server-side menu entries.
+    pub fn offline() -> Self {
+        Self {
+            thumbnails: false,
+            offline: true,
+            ..Self::mixed()
         }
     }
 }
@@ -477,44 +491,46 @@ pub fn build_track_list(
             row.set_widget_name(&track.id);
             row.set_child(Some(&body));
 
-            let tracks_fav = tracks.clone();
-            let row_weak = row.downgrade();
-            let list_weak = list.downgrade();
-            let options_fav = options.clone();
-            let heart = favorite_button(ctx, &track.id, track.is_favorite(), move |favorite| {
-                let Some(row) = row_weak.upgrade() else {
-                    return;
-                };
-                let index = row.index();
-                if index < 0 {
-                    return;
-                }
-                let index = index as usize;
-                {
-                    let mut tracks = tracks_fav.borrow_mut();
-                    if let Some(track) = tracks.get_mut(index) {
-                        track.user_data.is_favorite = favorite;
+            if !options.offline {
+                let tracks_fav = tracks.clone();
+                let row_weak = row.downgrade();
+                let list_weak = list.downgrade();
+                let options_fav = options.clone();
+                let heart = favorite_button(ctx, &track.id, track.is_favorite(), move |favorite| {
+                    let Some(row) = row_weak.upgrade() else {
+                        return;
+                    };
+                    let index = row.index();
+                    if index < 0 {
+                        return;
                     }
-                }
-                if !favorite && options_fav.remove_on_unfavorite {
-                    if let Some(list) = list_weak.upgrade() {
-                        if row.parent().is_some() {
-                            list.remove(&row);
-                        }
-                    }
+                    let index = index as usize;
                     {
                         let mut tracks = tracks_fav.borrow_mut();
-                        if index < tracks.len() {
-                            tracks.remove(index);
+                        if let Some(track) = tracks.get_mut(index) {
+                            track.user_data.is_favorite = favorite;
                         }
                     }
-                    let len = tracks_fav.borrow().len();
-                    if let Some(callback) = &options_fav.on_tracks_changed {
-                        callback(len);
+                    if !favorite && options_fav.remove_on_unfavorite {
+                        if let Some(list) = list_weak.upgrade() {
+                            if row.parent().is_some() {
+                                list.remove(&row);
+                            }
+                        }
+                        {
+                            let mut tracks = tracks_fav.borrow_mut();
+                            if index < tracks.len() {
+                                tracks.remove(index);
+                            }
+                        }
+                        let len = tracks_fav.borrow().len();
+                        if let Some(callback) = &options_fav.on_tracks_changed {
+                            callback(len);
+                        }
                     }
-                }
-            });
-            body.append(&heart);
+                });
+                body.append(&heart);
+            }
 
             if let Some(on_remove) = options.on_remove.clone() {
                 let remove = Button::with_label("×");
@@ -577,9 +593,15 @@ pub fn build_track_list(
         add_queue.add_css_class("jg-menu-item");
         let add_playlist = Button::with_label("Add to playlist…");
         add_playlist.add_css_class("jg-menu-item");
+        let download = Button::with_label("Download");
+        download.add_css_class("jg-menu-item");
         menu_box.append(&play_next);
         menu_box.append(&add_queue);
-        menu_box.append(&add_playlist);
+        // Server-backed actions have no meaning on the downloads page.
+        if !options.offline {
+            menu_box.append(&add_playlist);
+            menu_box.append(&download);
+        }
 
         let target: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
 
@@ -669,6 +691,24 @@ pub fn build_track_list(
                 }
             });
         }
+        {
+            let ctx = ctx.clone();
+            let tracks = tracks.clone();
+            let target = target.clone();
+            let menu = menu.clone();
+            download.connect_clicked(move |_| {
+                menu.popdown();
+                let Some(index) = *target.borrow() else {
+                    return;
+                };
+                let track = tracks.borrow().get(index).cloned();
+                if let Some(track) = track {
+                    let client = ctx.client.clone();
+                    ctx.downloads
+                        .download_tracks(&client, std::slice::from_ref(&track));
+                }
+            });
+        }
     }
 
     // Now-playing highlight.
@@ -692,6 +732,62 @@ pub fn build_track_list(
     );
 
     list
+}
+
+/// Downloads every track in `tracks` and reflects the store's live state:
+/// "Download", "Downloading… done/total", or "Downloaded".
+pub fn download_button(
+    downloads: &Rc<crate::downloads::Downloads>,
+    client: &crate::jellyfin::client::Client,
+    tracks: Rc<Vec<Track>>,
+) -> Button {
+    let button = Button::with_label("Download");
+    button.add_css_class("jg-btn");
+    button.add_css_class("jg-download-btn");
+
+    let update = {
+        let button = button.downgrade();
+        let downloads = downloads.clone();
+        let tracks = tracks.clone();
+        move || {
+            let Some(button) = button.upgrade() else {
+                return;
+            };
+            let total = tracks.len();
+            let done = tracks
+                .iter()
+                .filter(|track| downloads.is_downloaded(&track.id))
+                .count();
+            let active = tracks.iter().any(|track| downloads.is_active(&track.id));
+            let (label, sensitive) = if total > 0 && done == total {
+                ("Downloaded".to_string(), false)
+            } else if active {
+                (format!("Downloading… {done}/{total}"), false)
+            } else if done > 0 {
+                (format!("Download ({done}/{total})"), true)
+            } else {
+                ("Download".to_string(), true)
+            };
+            button.set_label(&label);
+            button.set_sensitive(sensitive);
+        }
+    };
+    update();
+    let watch = downloads.watch(update);
+    // The subscription lives exactly as long as the button.
+    let watch_slot = Rc::new(RefCell::new(Some(watch)));
+    button.connect_destroy(move |_| {
+        watch_slot.borrow_mut().take();
+    });
+
+    {
+        let downloads = downloads.clone();
+        let client = client.clone();
+        button.connect_clicked(move |_| {
+            downloads.download_tracks(&client, tracks.as_slice());
+        });
+    }
+    button
 }
 
 fn report_playlist_error(ctx: &UiContext, action: &str, err: &anyhow::Error) {

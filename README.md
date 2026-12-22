@@ -8,7 +8,9 @@ A music player for [Jellyfin](https://jellyfin.org), built with Rust, GTK4, and 
 - **Browse** — artists → albums → tracks, with album cover art loaded lazily and cached in memory.
 - **Queue** — click a track to queue its whole album; right-click offers *Play next* / *Add to queue*. A slide-over panel lists upcoming tracks with click-to-jump, per-row remove, and clear-upcoming.
 - **Transport** — play/pause, seek slider, elapsed/total time, shuffle, repeat (off / all / one), playback speed (0.5×–2×, pitch-preserved), and a volume slider. Shuffle keeps the current track and restores the saved order when disabled; previous restarts the track after 3 seconds.
-- **Local cache** — tracks are downloaded to `~/.cache/jellygala/audio` in the background, so replays, seeks, and speed changes play from disk instead of the network. Least-recently-used entries are evicted past 2 GiB.
+- **Local cache** — tracks are downloaded to `~/.cache/jellygala/audio` in the background, so replays, seeks, and speed changes play from disk instead of the network. Least-recently-used entries are evicted past the budget, which is adjustable in Settings (2 GiB by default).
+- **Offline downloads** — download a track, album, or playlist from its Download button or the track context menu. Downloads are kept in `~/.local/share/jellygala/downloads` until removed, never pruned by the cache limit, and played in preference to streaming, so the Downloads page works without a connection.
+- **Settings overlay** — an in-app overlay for appearance, playback (remember the queue, scrobbling, crossfade), audio output device, song-cache location/size, downloads (including a lower-bitrate download quality), keyboard shortcuts, and account actions.
 - **Appearance** — hot-swappable skins: the built-in *Gala Dark* and *Gala Light* skins (Valve *Deadlock*-inspired art-deco noir), and your own under `~/.config/jellygala/skins/<id>/`. Skin changes apply instantly and persist.
 
 ## Requirements
@@ -37,10 +39,12 @@ Or run directly with `cargo run`.
 1. Enter the server URL (for example `http://localhost:8096`), username, and password, then click **Log in**.
 2. Pick an artist, then an album — clicking a track queues the album and starts playback. Right-click a track for *Play next* / *Add to queue*.
 3. Use the bottom bar to pause/resume, seek, shuffle, cycle repeat, change speed, adjust volume, and open the queue panel.
-4. The settings menu switches skins at runtime; skins reload live while you edit them.
-5. Click **Log out** to clear the saved session.
+4. Click **Download** on an album or playlist (or right-click a track) to keep it for offline listening; the **Downloads** page in the sidebar lists everything stored locally.
+5. The gear opens the Settings overlay: switch skins (they reload live while you edit them), tune playback and audio output, adjust the song-cache budget, manage downloads, and log out.
 
-Preferences live in `~/.config/jellygala/settings.toml` (skin, volume); the session in `session.toml` beside it.
+Keyboard: `Space` play/pause, `Ctrl+,` settings, `Ctrl+←/→` previous/next, `Ctrl+↑/↓` volume, `Ctrl+L` search.
+
+Preferences live in `~/.config/jellygala/settings.toml` (skin, volume, cache limit, playback options); the last queue and position in `playback.toml`; the session in `session.toml`, all beside each other.
 
 ### Skins
 
@@ -82,6 +86,7 @@ src/
   skin.rs                 — skin manager, staging, live reload
   assets.rs               — embedded built-in skins (include_bytes!)
   audio_cache.rs          — on-disk track cache with LRU eviction
+  downloads.rs            — persistent offline downloads and their manifest
   jellyfin/
     client.rs             — reqwest client, URL normalization, auth headers
     auth.rs               — POST /Users/AuthenticateByName
@@ -92,13 +97,14 @@ src/
     components.rs         — shared widgets: track lists, cards, section headers
     home.rs               — Home shelves
     library.rs            — browse and search pages
+    offline.rs            — Downloads page (works without a connection)
     sidebar.rs            — navigation rail and playlist section
     playback.rs           — transport bar: position, shuffle, repeat, volume
     queue.rs              — slide-over queue panel
     turntable.rs          — spinning record view
     lyrics.rs             — lyrics panel shown beside the turntable
     sigil_slider.rs       — custom-drawn slider rail
-    settings.rs           — settings menu: appearance and account
+    settings.rs           — settings window: appearance, cache, downloads, account
     snapshots.rs          — playback snapshot bus
     window_controls.rs    — custom window buttons
     art.rs                — in-memory art cache
