@@ -768,15 +768,25 @@ button.jg-window-control-maximize:active {
 
 .jg-settings-check check,
 .jg-settings-check radio {
+  background-image: none;
   background-color: rgba(5, 10, 12, 0.75);
   border: 1px solid rgba(201, 164, 92, 0.35);
   box-shadow: none;
 }
 
+/* The default theme paints the indicator with a blue background-image, so
+ * both the image and the colour have to be overridden. Orange matches the
+ * scrollbar (--jg-sigil). */
 .jg-settings-check check:checked,
-.jg-settings-check radio:checked {
-  background-color: var(--jg-accent);
-  border-color: var(--jg-accent);
+.jg-settings-check radio:checked,
+.jg-settings-check check:checked:hover,
+.jg-settings-check radio:checked:hover,
+.jg-settings-check check:checked:active,
+.jg-settings-check radio:checked:active {
+  background-image: none;
+  background-color: var(--jg-sigil);
+  border-color: var(--jg-sigil);
+  box-shadow: none;
   color: #08100f;
 }
 
