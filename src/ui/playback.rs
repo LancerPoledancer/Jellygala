@@ -6,12 +6,14 @@ use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Button, CheckButton, Image, Label, Orientation, Popover, Scale};
 
 use crate::config;
+use crate::jellyfin::api;
 use crate::jellyfin::client::Client;
 use crate::playback_controller::{PlaybackController, PlaybackSnapshot};
 use crate::queue::RepeatMode;
 use crate::ui::art::ArtCache;
+use crate::ui::likes::LikedState;
 use crate::ui::sigil_slider::{self, SigilKind};
-use crate::ui::SnapshotBus;
+use crate::ui::{spawn_task, Notice, SnapshotBus};
 
 const ART_SIZE: u32 = 96;
 
@@ -36,8 +38,12 @@ struct PlaybackBarView {
     speed: glib::WeakRef<Button>,
     volume: glib::WeakRef<Scale>,
     mute: glib::WeakRef<Button>,
+    like: glib::WeakRef<Button>,
     client: Client,
     cover_album: Rc<RefCell<Option<String>>>,
+    // The current track's liked state, overridden locally after a toggle so
+    // stale queue snapshots cannot undo the change.
+    liked_now: Rc<RefCell<Option<(String, bool)>>>,
     updating_volume: Rc<Cell<bool>>,
     art: ArtCache,
 }
@@ -48,6 +54,8 @@ impl PlaybackBar {
         client: Client,
         bus: &SnapshotBus,
         art: &ArtCache,
+        notice: Notice,
+        liked: &LikedState,
         on_queue: Rc<dyn Fn()>,
         on_turntable: Rc<dyn Fn()>,
     ) -> Self {
@@ -90,6 +98,18 @@ impl PlaybackBar {
         text.set_valign(Align::Center);
         text.append(&title);
         text.append(&artist);
+
+        // Quick like toggle for the current track: filled when liked,
+        // translucent when not.
+        let like = Button::new();
+        like.add_css_class("jg-transport-like");
+        like.set_valign(Align::Center);
+        like.set_tooltip_text(Some("Like"));
+        like.set_sensitive(false);
+        let like_glyph = Label::new(Some("♥"));
+        like_glyph.add_css_class("jg-transport-like-glyph");
+        like.set_child(Some(&like_glyph));
+        let liked_now: Rc<RefCell<Option<(String, bool)>>> = Rc::new(RefCell::new(None));
 
         let shuffle = icon_button("media-playlist-shuffle-symbolic", "Shuffle");
         let previous = icon_button("media-skip-backward-symbolic", "Previous");
@@ -168,6 +188,7 @@ impl PlaybackBar {
         let row1 = GtkBox::new(Orientation::Horizontal, 8);
         row1.append(&cover_button);
         row1.append(&text);
+        row1.append(&like);
         row1.append(&shuffle);
         row1.append(&previous);
         row1.append(&play);
@@ -229,6 +250,32 @@ impl PlaybackBar {
         {
             let controller = controller.clone();
             repeat.connect_clicked(move |_| controller.cycle_repeat());
+        }
+        {
+            let client = client.clone();
+            let liked_now = liked_now.clone();
+            let liked = liked.clone();
+            let notice = notice.clone();
+            like.connect_clicked(move |_| {
+                let Some((track_id, current)) = liked_now.borrow().clone() else {
+                    return;
+                };
+                let next = !current;
+                let client = client.clone();
+                let item_id = track_id.clone();
+                let liked = liked.clone();
+                let notice = notice.clone();
+                spawn_task(
+                    async move { api::set_liked(&client, &item_id, next).await },
+                    move |result| match result {
+                        Ok(()) => liked.set(&track_id, next),
+                        Err(err) => {
+                            let message = format!("Could not update the like: {err:#}");
+                            notice(Some(&message));
+                        }
+                    },
+                );
+            });
         }
         queue_button.connect_clicked(move |_| on_queue());
         {
@@ -299,8 +346,10 @@ impl PlaybackBar {
             speed: speed.downgrade(),
             volume: volume.downgrade(),
             mute: mute.downgrade(),
+            like: like.downgrade(),
             client,
             cover_album,
+            liked_now,
             updating_volume,
             art: art.clone(),
         };
@@ -310,6 +359,13 @@ impl PlaybackBar {
         {
             let view = view.clone();
             bus.subscribe(move |snapshot| view.update(snapshot));
+        }
+        {
+            // Likes toggled elsewhere (row menus) update the transport heart.
+            let view = view.clone();
+            let liked_owner = liked.clone();
+            let id = liked.subscribe(move |track_id, liked| view.apply_liked(track_id, liked));
+            root.connect_destroy(move |_| liked_owner.unsubscribe(id));
         }
 
         // Position and play/pause state are polled; queue changes arrive on
@@ -394,6 +450,7 @@ impl PlaybackBarView {
             Some(speed),
             Some(volume),
             Some(mute),
+            Some(like),
         ) = (
             self.title.upgrade(),
             self.artist.upgrade(),
@@ -403,6 +460,7 @@ impl PlaybackBarView {
             self.speed.upgrade(),
             self.volume.upgrade(),
             self.mute.upgrade(),
+            self.like.upgrade(),
         )
         else {
             return;
@@ -433,12 +491,30 @@ impl PlaybackBarView {
                         cover.set_visible(false);
                     }
                 }
+
+                // Adopt the queue's liked state when the track changes; keep
+                // the local override while the same track keeps playing.
+                let mut state = self.liked_now.borrow_mut();
+                let same = state
+                    .as_ref()
+                    .map(|(id, _)| id == &item.track.track_id)
+                    .unwrap_or(false);
+                if !same {
+                    *state = Some((item.track.track_id.clone(), item.track.is_favorite));
+                }
+                let liked = state.as_ref().map(|(_, liked)| *liked).unwrap_or(false);
+                drop(state);
+                set_transport_liked(&like, liked);
+                like.set_sensitive(true);
             }
             None => {
                 title.set_label("Nothing playing");
                 artist.set_label("Choose a track from the archive");
                 *self.cover_album.borrow_mut() = None;
                 cover.set_visible(false);
+                *self.liked_now.borrow_mut() = None;
+                set_transport_liked(&like, false);
+                like.set_sensitive(false);
             }
         }
 
@@ -490,6 +566,34 @@ impl PlaybackBarView {
         }
         mute.set_tooltip_text(Some(if muted { "Unmute" } else { "Mute" }));
     }
+
+    /// Applies a like change announced elsewhere, when it is the current
+    /// track.
+    fn apply_liked(&self, track_id: &str, liked: bool) {
+        let mut state = self.liked_now.borrow_mut();
+        let matches = state
+            .as_ref()
+            .map(|(id, _)| id == track_id)
+            .unwrap_or(false);
+        if !matches {
+            return;
+        }
+        *state = Some((track_id.to_string(), liked));
+        drop(state);
+        if let Some(button) = self.like.upgrade() {
+            set_transport_liked(&button, liked);
+        }
+    }
+}
+
+/// Fills or dims the transport heart and updates its tooltip.
+fn set_transport_liked(button: &Button, liked: bool) {
+    if liked {
+        button.add_css_class("liked");
+    } else {
+        button.remove_css_class("liked");
+    }
+    button.set_tooltip_text(Some(if liked { "Unlike" } else { "Like" }));
 }
 
 fn icon_button(icon: &str, tooltip: &str) -> Button {

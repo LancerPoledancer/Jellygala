@@ -74,6 +74,7 @@ impl AlbumContext {
             duration_secs: track.duration_secs(),
             duration_ticks: track.run_time_ticks,
             number: track.index_number,
+            is_favorite: track.is_favorite(),
         }
     }
 }
@@ -90,6 +91,7 @@ pub fn track_info_from_track(track: &Track) -> TrackInfo {
         duration_secs: track.duration_secs(),
         duration_ticks: track.run_time_ticks,
         number: track.index_number,
+        is_favorite: track.is_favorite(),
     }
 }
 

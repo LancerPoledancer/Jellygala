@@ -21,6 +21,9 @@ pub struct TrackInfo {
     /// Runtime in Jellyfin ticks (100 ns units), when known.
     pub duration_ticks: Option<u64>,
     pub number: Option<i32>,
+    /// Whether the track was liked when it entered the queue.
+    #[serde(default)]
+    pub is_favorite: bool,
 }
 
 /// A track in the queue with a stable identity used by shuffle bookkeeping.
@@ -498,6 +501,7 @@ mod tests {
             duration_secs: Some(120),
             duration_ticks: Some(1_200_000_000),
             number: None,
+            is_favorite: false,
         }
     }
 

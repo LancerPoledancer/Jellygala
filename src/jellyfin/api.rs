@@ -439,6 +439,16 @@ pub async fn set_favorite(client: &Client, item_id: &str, favorite: bool) -> Res
     }
 }
 
+/// Sets the app-wide "liked" state: the Liked Songs favorite and the thumbs
+/// rating together. The rating mirrors the favorite and is best-effort - a
+/// rating failure must not undo the favorite.
+pub async fn set_liked(client: &Client, item_id: &str, liked: bool) -> Result<()> {
+    set_favorite(client, item_id, liked).await?;
+    let rating = if liked { Some(true) } else { None };
+    let _ = set_rating(client, item_id, rating).await;
+    Ok(())
+}
+
 /// `POST /Sessions/Playing` — starts reporting a playback session.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "PascalCase")]

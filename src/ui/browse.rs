@@ -13,6 +13,7 @@ use crate::playback_controller::PlaybackController;
 use crate::skin::SkinManager;
 use crate::ui::art::ArtCache;
 use crate::ui::components;
+use crate::ui::likes::LikedState;
 use crate::ui::nav::{Navigator, Route, Section};
 use crate::ui::playback::PlaybackBar;
 use crate::ui::queue::QueuePanel;
@@ -361,11 +362,16 @@ pub fn build(
         })
     };
 
+    // One liked state shared by the transport heart and the row hearts.
+    let liked = LikedState::new();
+
     let playback = PlaybackBar::new(
         controller.clone(),
         client.clone(),
         &bus,
         &art,
+        notice.clone(),
+        &liked,
         on_queue.clone(),
         on_turntable.clone(),
     );
@@ -405,6 +411,7 @@ pub fn build(
         notice.clone(),
         on_logout.clone(),
         &track_menu,
+        &liked,
     );
     // ----- search: suggestions while typing, full page on commit -----
     let suggestion_list = GtkBox::new(Orientation::Vertical, 0);

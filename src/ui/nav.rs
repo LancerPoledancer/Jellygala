@@ -17,6 +17,7 @@ use crate::jellyfin::api::{Album, Track};
 use crate::jellyfin::client::Client;
 use crate::playback_controller::PlaybackController;
 use crate::ui::art::ArtCache;
+use crate::ui::likes::LikedState;
 use crate::ui::track_menu::TrackMenu;
 use crate::ui::{home, library, sidebar::Sidebar, Notice, SnapshotBus};
 
@@ -153,6 +154,7 @@ pub struct UiContext {
     pub search: Rc<SearchModel>,
     pub downloads: Rc<Downloads>,
     pub track_menu: TrackMenu,
+    pub liked: LikedState,
 }
 
 impl UiContext {
@@ -179,6 +181,7 @@ pub struct Navigator {
     search: Rc<SearchModel>,
     downloads: Rc<Downloads>,
     track_menu: TrackMenu,
+    liked: LikedState,
 }
 
 impl Navigator {
@@ -191,6 +194,7 @@ impl Navigator {
         notice: Notice,
         on_logout: Rc<dyn Fn()>,
         track_menu: &TrackMenu,
+        liked: &LikedState,
     ) -> Rc<Self> {
         let weak_host = glib::WeakRef::new();
         weak_host.set(Some(host));
@@ -208,6 +212,7 @@ impl Navigator {
             search: Rc::new(SearchModel::new()),
             downloads: Downloads::shared(),
             track_menu: track_menu.clone(),
+            liked: liked.clone(),
         })
     }
 
@@ -292,6 +297,7 @@ impl Navigator {
             search: self.search.clone(),
             downloads: self.downloads.clone(),
             track_menu: self.track_menu.clone(),
+            liked: self.liked.clone(),
         };
 
         let page: gtk4::Widget = match &route {

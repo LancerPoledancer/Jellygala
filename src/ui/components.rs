@@ -290,6 +290,45 @@ where
     button
 }
 
+/// Finds the row showing a track, by the item id stored in its widget name.
+fn row_for_track(list: &ListBox, track_id: &str) -> Option<ListBoxRow> {
+    let mut child = list.first_child();
+    while let Some(widget) = child {
+        let next = widget.next_sibling();
+        if let Some(row) = widget.downcast_ref::<ListBoxRow>() {
+            if row.widget_name() == track_id {
+                return Some(row.clone());
+            }
+        }
+        child = next;
+    }
+    None
+}
+
+/// Fills or dims the little heart next to a row's duration.
+fn set_row_liked(row: &ListBoxRow, liked: bool) {
+    fn find(widget: &gtk4::Widget) -> Option<Label> {
+        if widget.has_css_class("jg-row-like") {
+            return widget.clone().downcast::<Label>().ok();
+        }
+        let mut child = widget.first_child();
+        while let Some(node) = child {
+            if let Some(found) = find(&node) {
+                return Some(found);
+            }
+            child = node.next_sibling();
+        }
+        None
+    }
+    if let Some(heart) = row.child().and_then(|body| find(&body)) {
+        if liked {
+            heart.add_css_class("liked");
+        } else {
+            heart.remove_css_class("liked");
+        }
+    }
+}
+
 pub fn mark_now_playing(list: &ListBox, track_id: Option<&str>) {
     let mut child = list.first_child();
     while let Some(widget) = child {
@@ -548,22 +587,21 @@ pub fn build_track_list(
             // and the thumbs rating move together.
             let next = !track.is_favorite();
             let rating = if next { Some(true) } else { None };
+            let item_id = track.id.clone();
             let client = ctx.client.clone();
             let ctx_done = ctx.clone();
             let tracks = tracks.clone();
             let list = list.clone();
             let options = options.clone();
             spawn_task(
-                async move {
-                    api::set_favorite(&client, &track.id, next).await?;
-                    api::set_rating(&client, &track.id, rating).await
-                },
+                async move { api::set_liked(&client, &track.id, next).await },
                 move |result| match result {
                     Ok(()) => {
                         if let Some(track) = tracks.borrow_mut().get_mut(index) {
                             track.user_data.is_favorite = next;
                             track.user_data.likes = rating;
                         }
+                        ctx_done.liked.set(&item_id, next);
                         if !next && options.remove_on_unfavorite {
                             if let Some(row) = list.row_at_index(index as i32) {
                                 list.remove(&row);
@@ -675,6 +713,17 @@ pub fn build_track_list(
                 body.append(&picture);
             }
             body.append(&text);
+
+            // A quiet marker next to the duration: filled when the track is
+            // liked, translucent when not. Stays in place so the like toggle
+            // can restyle it without touching the layout.
+            let like_mark = Label::new(Some("♥"));
+            like_mark.add_css_class("jg-row-like");
+            like_mark.set_valign(Align::Center);
+            if track.is_favorite() {
+                like_mark.add_css_class("liked");
+            }
+            body.append(&like_mark);
 
             if let Some(seconds) = track.duration_secs() {
                 let duration = Label::builder()
@@ -805,6 +854,21 @@ pub fn build_track_list(
                 menu.release(menu_box.upcast_ref());
             }
         });
+    }
+
+    // Keep the little hearts in sync with likes toggled anywhere (the
+    // transport bar, another list).
+    {
+        let list_weak = list.downgrade();
+        let id = ctx.liked.subscribe(move |track_id, liked| {
+            if let Some(list) = list_weak.upgrade() {
+                if let Some(row) = row_for_track(&list, track_id) {
+                    set_row_liked(&row, liked);
+                }
+            }
+        });
+        let liked = ctx.liked.clone();
+        list.connect_destroy(move |_| liked.unsubscribe(id));
     }
 
     // Now-playing highlight.
