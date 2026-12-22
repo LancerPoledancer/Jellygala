@@ -732,3 +732,64 @@ button.jg-window-control-maximize:hover {
 button.jg-window-control-maximize:active {
   background-color: rgba(154, 201, 106, 0.3);
 }
+
+/* ---------- Settings overlay ---------- */
+
+.jg-settings-overlay {
+  background-color: rgba(2, 6, 7, 0.62);
+}
+
+.jg-settings-header {
+  padding: 12px 16px 10px 16px;
+  border-bottom: 1px solid rgba(201, 164, 92, 0.28);
+  background-image: linear-gradient(to bottom, rgba(201, 164, 92, 0.07), transparent);
+}
+
+.jg-settings-heading {
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  color: var(--jg-accent);
+}
+
+.jg-settings-section {
+  padding-bottom: 16px;
+  border-bottom: 1px solid rgba(33, 55, 57, 0.5);
+}
+
+.jg-settings-section:last-child {
+  border-bottom: none;
+}
+
+.jg-settings-key {
+  background-color: rgba(5, 10, 12, 0.7);
+  border-color: rgba(201, 164, 92, 0.3);
+  color: var(--jg-accent);
+}
+
+.jg-settings-check check,
+.jg-settings-check radio {
+  background-color: rgba(5, 10, 12, 0.75);
+  border: 1px solid rgba(201, 164, 92, 0.35);
+  box-shadow: none;
+}
+
+.jg-settings-check check:checked,
+.jg-settings-check radio:checked {
+  background-color: var(--jg-accent);
+  border-color: var(--jg-accent);
+  color: #08100f;
+}
+
+.jg-settings-panel dropdown > button,
+.jg-settings-panel spinbutton {
+  background-color: rgba(5, 10, 12, 0.7);
+  border: 1px solid rgba(201, 164, 92, 0.3);
+  border-radius: 2px;
+  color: var(--jg-text);
+  box-shadow: none;
+}
+
+.jg-settings-panel dropdown > button:hover,
+.jg-settings-panel spinbutton:hover {
+  border-color: rgba(201, 164, 92, 0.6);
+}

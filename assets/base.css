@@ -759,12 +759,8 @@ popover.jg-menu checkbutton.jg-menu-check:hover {
   padding: 28px;
 }
 
-.jg-settings-panel {
-  background-color: var(--jg-panel);
-  border: 1px solid var(--jg-line-strong);
-  border-radius: var(--jg-panel-radius);
-  box-shadow: var(--jg-shadow);
-}
+/* The panel itself carries the skin's `.jg-panel` chrome (frame, gradient,
+ * shadow); this class is the hook for skin-specific settings decor. */
 
 .jg-settings-header {
   padding: 10px 14px;

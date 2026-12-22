@@ -95,6 +95,7 @@ impl SettingsData {
         root.set_visible(false);
 
         let panel = GtkBox::new(Orientation::Vertical, 0);
+        panel.add_css_class("jg-panel");
         panel.add_css_class("jg-settings-panel");
         panel.set_halign(Align::Center);
         panel.set_valign(Align::Fill);
@@ -169,11 +170,15 @@ impl SettingsData {
                 let (Some(root), Some(panel)) = (root_weak.upgrade(), panel_weak.upgrade()) else {
                     return;
                 };
-                let Some(target) = root.pick(x, y, gtk4::PickFlags::DEFAULT) else {
-                    return;
-                };
-                let inside_panel = target == panel || panel.is_ancestor(&target);
-                if !inside_panel {
+                // Compare against the panel's allocation instead of asking
+                // `is_ancestor`: its argument order is the reverse of what the
+                // method name suggests (it walks up from `self`).
+                let bounds = panel.allocation();
+                let inside = x >= f64::from(bounds.x())
+                    && x < f64::from(bounds.x() + bounds.width())
+                    && y >= f64::from(bounds.y())
+                    && y < f64::from(bounds.y() + bounds.height());
+                if !inside {
                     root.set_visible(false);
                 }
             });
