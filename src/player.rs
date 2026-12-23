@@ -222,6 +222,12 @@ impl Player {
         }
     }
 
+    /// Mutes the output without touching playback state, volume or the
+    /// transition fade (used while the record is scratched).
+    pub fn set_muted(&self, muted: bool) {
+        self.playbin.set_property("mute", muted);
+    }
+
     pub fn resume(&self) {
         if self.has_track.get() {
             let _ = self.pipeline.set_state(gst::State::Playing);

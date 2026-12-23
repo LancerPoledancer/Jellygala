@@ -962,6 +962,12 @@ impl PlaybackController {
         self.scrub_position.set(seconds);
     }
 
+    /// Silences the output without changing playback state, for the record
+    /// scratch: the pipeline keeps running so releasing resumes instantly.
+    pub fn set_muted(&self, muted: bool) {
+        self.player.set_muted(muted);
+    }
+
     /// Restores a pending position and re-applies the chosen speed before the
     /// position is read.
     fn prepare_position(&self) {
@@ -1035,6 +1041,12 @@ impl PlaybackController {
     }
 
     fn report_progress_if_due(&self) {
+        // The record is scratched: the pipeline drifts under the mute and the
+        // platter position is only a local guess, so report nothing until the
+        // scratch settles and seeks.
+        if self.scrub_position.get().is_some() {
+            return;
+        }
         if self.active_report.borrow().is_none() || !self.player.is_playing() {
             return;
         }
