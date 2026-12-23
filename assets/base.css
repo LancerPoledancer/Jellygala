@@ -503,6 +503,10 @@ button.jg-icon-btn.active {
   background-color: var(--jg-accent-wash);
 }
 
+button.jg-btn:disabled {
+  opacity: 0.45;
+}
+
 button.jg-icon-btn:disabled {
   opacity: 0.4;
 }

@@ -995,10 +995,18 @@ fn fill_dropdown<T: Clone + 'static>(
     }
     let labels: Vec<&str> = entries.iter().map(|(label, _)| label.as_str()).collect();
     let dropdown = DropDown::from_strings(&labels);
-    dropdown.set_selected(selected.min(entries.len() - 1) as u32);
+    let index = selected.min(entries.len() - 1);
+    dropdown.set_selected(index as u32);
+    let on_select = Rc::new(on_select);
+    // The displayed value is the effective one, even before the user touches
+    // the dropdown: a freshly opened settings page otherwise shows Lidarr's
+    // defaults without them being saved.
+    if let Some((_, value)) = entries.get(index) {
+        on_select(value.clone());
+    }
     {
         let entries = entries.clone();
-        let on_select = Rc::new(on_select);
+        let on_select = on_select.clone();
         dropdown.connect_selected_notify(move |dropdown| {
             if let Some((_, value)) = entries.get(dropdown.selected() as usize) {
                 on_select(value.clone());

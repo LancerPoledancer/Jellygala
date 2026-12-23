@@ -1,8 +1,12 @@
 //! Requests: Lidarr's download queue with progress and controls.
 //!
-//! The queue is polled while the page is alive; each entry can be stopped
-//! (removed from the download client) or blocklisted and searched again.
+//! The queue is polled every second while the page is alive; rows are updated
+//! in place so progress moves without rebuilding the buttons under the
+//! pointer. Each entry can be stopped (removed from the download client) or
+//! blocklisted and searched again.
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gtk4::prelude::*;
@@ -14,7 +18,30 @@ use crate::ui::components;
 use crate::ui::nav::UiContext;
 use crate::ui::spawn_task;
 
-const REFRESH: Duration = Duration::from_secs(10);
+const REFRESH: Duration = Duration::from_secs(1);
+
+/// The live widgets of one queue entry, kept so polls can update them.
+struct QueueRow {
+    root: GtkBox,
+    bar: ProgressBar,
+    percent: Label,
+}
+
+impl QueueRow {
+    fn update(&self, record: &QueueRecord) {
+        self.bar.set_fraction(record.progress());
+        let mut label = format!("{:.0}%", record.progress() * 100.0);
+        if let Some(eta) = record.eta() {
+            label.push_str(&format!(" · {eta} left"));
+        }
+        if self.percent.label() != label {
+            self.percent.set_label(&label);
+        }
+    }
+}
+
+/// The rows currently shown, in queue order.
+type Rows = Rc<RefCell<Vec<(i64, QueueRow)>>>;
 
 pub fn build(ctx: &UiContext) -> gtk4::Widget {
     let scroll = ScrolledWindow::new();
@@ -46,29 +73,23 @@ pub fn build(ctx: &UiContext) -> gtk4::Widget {
         return scroll.upcast();
     };
 
-    let refresh = Button::with_label("Refresh");
-    refresh.add_css_class("jg-btn");
-    {
-        let ctx = ctx.clone();
-        let client = client.clone();
-        let body = body.clone();
-        let scroll = scroll.clone();
-        refresh.connect_clicked(move |_| load_queue(&ctx, &client, &body, &scroll));
-    }
-    header.actions.append(&refresh);
+    let rows: Rows = Rc::new(RefCell::new(Vec::new()));
+    let busy = Rc::new(Cell::new(false));
 
-    // First load, then keep progress moving while the page exists.
-    load_queue(ctx, &client, &body, &scroll);
+    // First load, then keep the progress moving while the page exists.
+    load_queue(ctx, &client, &body, &scroll, &rows, &busy);
     {
         let ctx = ctx.clone();
         let client = client.clone();
         let body = body.clone();
+        let rows = rows.clone();
+        let busy = busy.clone();
         let scroll = scroll.downgrade();
         glib::timeout_add_local(REFRESH, move || {
             let Some(scroll) = scroll.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            load_queue(&ctx, &client, &body, &scroll);
+            load_queue(&ctx, &client, &body, &scroll, &rows, &busy);
             glib::ControlFlow::Continue
         });
     }
@@ -76,39 +97,42 @@ pub fn build(ctx: &UiContext) -> gtk4::Widget {
     scroll.upcast()
 }
 
-/// Fetches the queue and rebuilds the list. Re-entrant on purpose: row actions
-/// call it again once Lidarr confirms them.
-fn load_queue(ctx: &UiContext, client: &lidarr::Client, body: &GtkBox, scroll: &ScrolledWindow) {
+/// Fetches the queue and reconciles the list. Re-entrant on purpose: row
+/// actions call it again once Lidarr confirms them.
+fn load_queue(
+    ctx: &UiContext,
+    client: &lidarr::Client,
+    body: &GtkBox,
+    scroll: &ScrolledWindow,
+    rows: &Rows,
+    busy: &Rc<Cell<bool>>,
+) {
+    // A slow server must not pile up overlapping polls.
+    if busy.get() {
+        return;
+    }
+    busy.set(true);
     let ctx = ctx.clone();
     let client = client.clone();
     let client_for_load = client.clone();
     let body = body.clone();
+    let rows = rows.clone();
+    let busy = busy.clone();
     let scroll = scroll.downgrade();
     spawn_task(
         async move { client_for_load.queue().await },
         move |result| {
+            busy.set(false);
             let Some(scroll) = scroll.upgrade() else {
                 return;
             };
-            while let Some(child) = body.first_child() {
-                body.remove(&child);
-            }
             match result {
-                Ok(page) if page.records.is_empty() => {
-                    let empty = Label::builder()
-                        .label("Nothing is downloading right now.")
-                        .xalign(0.0)
-                        .wrap(true)
-                        .build();
-                    empty.add_css_class("jg-empty");
-                    body.append(&empty);
-                }
-                Ok(page) => {
-                    for record in page.records {
-                        body.append(&queue_row(&ctx, &client, &body, &scroll, record));
-                    }
-                }
+                Ok(page) => apply_queue(&ctx, &client, &body, &scroll, &rows, &busy, page.records),
                 Err(err) => {
+                    while let Some(child) = body.first_child() {
+                        body.remove(&child);
+                    }
+                    rows.borrow_mut().clear();
                     let label = Label::builder()
                         .label(format!("Could not load the Lidarr queue: {err:#}"))
                         .xalign(0.0)
@@ -122,15 +146,58 @@ fn load_queue(ctx: &UiContext, client: &lidarr::Client, body: &GtkBox, scroll: &
     );
 }
 
+/// Updates rows in place while the queue keeps the same entries, and rebuilds
+/// only when entries appear, disappear, or reorder.
+fn apply_queue(
+    ctx: &UiContext,
+    client: &lidarr::Client,
+    body: &GtkBox,
+    scroll: &ScrolledWindow,
+    rows: &Rows,
+    busy: &Rc<Cell<bool>>,
+    records: Vec<QueueRecord>,
+) {
+    let ids: Vec<i64> = records.iter().map(|record| record.id).collect();
+    let shown: Vec<i64> = rows.borrow().iter().map(|(id, _)| *id).collect();
+
+    if ids != shown {
+        while let Some(child) = body.first_child() {
+            body.remove(&child);
+        }
+        rows.borrow_mut().clear();
+        if records.is_empty() {
+            let empty = Label::builder()
+                .label("Nothing is downloading right now.")
+                .xalign(0.0)
+                .wrap(true)
+                .build();
+            empty.add_css_class("jg-empty");
+            body.append(&empty);
+            return;
+        }
+        for record in &records {
+            let row = queue_row(ctx, client, body, scroll, rows, busy, record.clone());
+            body.append(&row.root);
+            rows.borrow_mut().push((record.id, row));
+        }
+    } else {
+        for ((_, row), record) in rows.borrow().iter().zip(&records) {
+            row.update(record);
+        }
+    }
+}
+
 fn queue_row(
     ctx: &UiContext,
     client: &lidarr::Client,
     body: &GtkBox,
     scroll: &ScrolledWindow,
+    rows: &Rows,
+    busy: &Rc<Cell<bool>>,
     record: QueueRecord,
-) -> GtkBox {
-    let row = GtkBox::new(Orientation::Horizontal, 12);
-    row.add_css_class("jg-request-row");
+) -> QueueRow {
+    let container = GtkBox::new(Orientation::Horizontal, 12);
+    container.add_css_class("jg-request-row");
 
     let text = GtkBox::new(Orientation::Vertical, 1);
     text.set_hexpand(true);
@@ -167,7 +234,7 @@ fn queue_row(
         meta.set_tooltip_text(Some(&record.error_message));
     }
     text.append(&meta);
-    row.append(&text);
+    container.append(&text);
 
     let progress = GtkBox::new(Orientation::Vertical, 2);
     progress.set_valign(gtk4::Align::Center);
@@ -175,17 +242,11 @@ fn queue_row(
     let bar = ProgressBar::new();
     bar.set_fraction(record.progress());
     bar.add_css_class("jg-request-progress");
-    let percent = Label::builder()
-        .label(format!("{:.0}%", record.progress() * 100.0))
-        .xalign(0.0)
-        .build();
+    let percent = Label::builder().label("").xalign(0.0).build();
     percent.add_css_class("jg-request-percent");
     progress.append(&bar);
-    if let Some(eta) = record.eta() {
-        percent.set_label(&format!("{:.0}% · {eta} left", record.progress() * 100.0));
-    }
     progress.append(&percent);
-    row.append(&progress);
+    container.append(&progress);
 
     let actions = GtkBox::new(Orientation::Horizontal, 6);
     actions.set_valign(gtk4::Align::Center);
@@ -198,6 +259,8 @@ fn queue_row(
         let client = client.clone();
         let body = body.clone();
         let scroll = scroll.clone();
+        let rows = Rc::downgrade(rows);
+        let busy = busy.clone();
         let id = record.id;
         stop.connect_clicked(move |button| {
             button.set_sensitive(false);
@@ -206,10 +269,21 @@ fn queue_row(
             let client_done = client.clone();
             let body_done = body.clone();
             let scroll_done = scroll.clone();
+            let rows_done = rows.clone();
+            let busy_done = busy.clone();
             spawn_task(
                 async move { client.remove_queue(id, false).await },
                 move |result| {
-                    load_queue(&ctx_done, &client_done, &body_done, &scroll_done);
+                    if let Some(rows) = rows_done.upgrade() {
+                        load_queue(
+                            &ctx_done,
+                            &client_done,
+                            &body_done,
+                            &scroll_done,
+                            &rows,
+                            &busy_done,
+                        );
+                    }
                     if let Err(err) = result {
                         let message = format!("Could not stop the download: {err:#}");
                         (ctx_done.notice)(Some(&message));
@@ -228,6 +302,8 @@ fn queue_row(
         let client = client.clone();
         let body = body.clone();
         let scroll = scroll.clone();
+        let rows = Rc::downgrade(rows);
+        let busy = busy.clone();
         let id = record.id;
         let album_id = record.album_id;
         blocklist.connect_clicked(move |button| {
@@ -237,6 +313,8 @@ fn queue_row(
             let client_done = client.clone();
             let body_done = body.clone();
             let scroll_done = scroll.clone();
+            let rows_done = rows.clone();
+            let busy_done = busy.clone();
             spawn_task(
                 async move {
                     client.remove_queue(id, true).await?;
@@ -246,7 +324,16 @@ fn queue_row(
                     Ok(())
                 },
                 move |result: anyhow::Result<()>| {
-                    load_queue(&ctx_done, &client_done, &body_done, &scroll_done);
+                    if let Some(rows) = rows_done.upgrade() {
+                        load_queue(
+                            &ctx_done,
+                            &client_done,
+                            &body_done,
+                            &scroll_done,
+                            &rows,
+                            &busy_done,
+                        );
+                    }
                     if let Err(err) = result {
                         let message = format!("Could not blocklist the download: {err:#}");
                         (ctx_done.notice)(Some(&message));
@@ -256,7 +343,13 @@ fn queue_row(
         });
     }
     actions.append(&blocklist);
-    row.append(&actions);
+    container.append(&actions);
 
+    let row = QueueRow {
+        root: container,
+        bar,
+        percent,
+    };
+    row.update(&record);
     row
 }

@@ -168,22 +168,14 @@ fn run_search(
                         return;
                     }
                     status_done.set_visible(false);
-                    let lidarr_ready =
-                        RequestDefaults::from_settings(&config::load_settings()).is_some();
                     for album in albums {
                         let matched = library_match(&library, &album);
                         let state = states
                             .get(&album.foreign_album_id)
                             .copied()
                             .unwrap_or(AlbumState::New);
-                        let row = result_row(
-                            &ctx_done,
-                            &album,
-                            matched.as_ref(),
-                            state,
-                            lidarr_ready,
-                            &cover_cache,
-                        );
+                        let row =
+                            result_row(&ctx_done, &album, matched.as_ref(), state, &cover_cache);
                         results_done.append(&row);
                     }
                 }
@@ -203,7 +195,6 @@ fn result_row(
     album: &LookupAlbum,
     library: Option<&Album>,
     state: AlbumState,
-    lidarr_ready: bool,
     cover_cache: &CoverCache,
 ) -> GtkBox {
     let row = GtkBox::new(Orientation::Horizontal, 10);
@@ -280,18 +271,11 @@ fn result_row(
                     action.set_label("Search");
                     action.set_tooltip_text(Some("Already in Lidarr - search again"));
                 }
-                if !lidarr_ready {
-                    action.set_sensitive(false);
-                    action.set_tooltip_text(Some(
-                        "Choose a root folder and profiles in Settings → Music requests",
-                    ));
-                } else {
-                    let ctx = ctx.clone();
-                    let album = album.clone();
-                    action.connect_clicked(move |button| {
-                        request(ctx.clone(), album.clone(), button);
-                    });
-                }
+                let ctx = ctx.clone();
+                let album = album.clone();
+                action.connect_clicked(move |button| {
+                    request(ctx.clone(), album.clone(), button);
+                });
             }
         },
     }
