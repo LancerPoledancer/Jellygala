@@ -3,6 +3,7 @@ mod audio_cache;
 mod config;
 mod downloads;
 mod jellyfin;
+mod lidarr;
 mod playback_controller;
 mod player;
 mod queue;

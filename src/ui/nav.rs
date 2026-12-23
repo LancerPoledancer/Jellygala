@@ -66,6 +66,7 @@ pub enum Route {
     Artists,
     Albums,
     Downloads,
+    Discover,
     Album(AlbumRef),
     Artist { id: String, name: String },
     Playlist(PlaylistRef),
@@ -81,6 +82,7 @@ pub enum Section {
     Artists,
     Albums,
     Downloads,
+    Discover,
     Playlist(String),
 }
 

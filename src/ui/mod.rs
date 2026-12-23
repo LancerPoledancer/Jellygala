@@ -2,6 +2,7 @@ pub mod art;
 pub mod background;
 pub mod browse;
 pub mod components;
+pub mod discover;
 pub mod home;
 pub mod library;
 pub mod likes;

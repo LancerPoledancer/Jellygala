@@ -7,19 +7,22 @@
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gtk4::prelude::*;
 use gtk4::{
-    AlertDialog, Align, Box as GtkBox, Button, CheckButton, DropDown, Label, Orientation,
+    AlertDialog, Align, Box as GtkBox, Button, CheckButton, DropDown, Entry, Label, Orientation,
     PolicyType, ScrolledWindow, SpinButton,
 };
 
 use crate::config::{self, Session, MAX_CACHE_LIMIT_MB, MIN_CACHE_LIMIT_MB};
 use crate::downloads::{DownloadWatch, Downloads};
+use crate::lidarr;
 use crate::playback_controller::PlaybackController;
 use crate::skin::SkinManager;
 use crate::ui::add_shortcut;
 use crate::ui::offline::format_size;
+use crate::ui::spawn_task;
 
 const MIB: u64 = 1024 * 1024;
 
@@ -232,6 +235,7 @@ impl SettingsData {
         content.append(&self.audio_section());
         content.append(&self.cache_section());
         content.append(&self.downloads_section());
+        content.append(&self.requests_section());
         content.append(&self.shortcuts_section());
         content.append(&self.account_section(root));
 
@@ -656,6 +660,168 @@ impl SettingsData {
         section
     }
 
+    // ----- music requests -----
+
+    fn requests_section(&self) -> GtkBox {
+        let (section, body) = section("Music requests");
+        let settings = config::load_settings();
+
+        let url = Entry::new();
+        url.set_placeholder_text(Some("http://192.168.1.174:8686"));
+        url.set_text(&settings.lidarr_url);
+        url.set_hexpand(true);
+        url.set_tooltip_text(Some("Where Lidarr runs"));
+        debounce_entry(&url, |value| save(|settings| settings.lidarr_url = value));
+        body.append(&value_row("Lidarr URL", &url));
+
+        let key = Entry::new();
+        key.set_placeholder_text(Some("API key"));
+        key.set_text(&settings.lidarr_api_key);
+        key.set_visibility(false);
+        key.set_hexpand(true);
+        key.set_tooltip_text(Some("From Lidarr: Settings → General → Security"));
+        debounce_entry(&key, |value| {
+            save(|settings| settings.lidarr_api_key = value)
+        });
+        body.append(&value_row("API key", &key));
+
+        let test = Button::with_label("Test connection");
+        test.add_css_class("jg-btn");
+        let test_status = Label::builder().label("").xalign(0.0).wrap(true).build();
+        test_status.add_css_class("jg-settings-note");
+        test_status.set_visible(false);
+        {
+            let url = url.clone();
+            let key = key.clone();
+            let test_status = test_status.downgrade();
+            test.connect_clicked(move |test| {
+                let Some(status) = test_status.upgrade() else {
+                    return;
+                };
+                test.set_sensitive(false);
+                status.set_label("Checking…");
+                status.set_visible(true);
+                let client = lidarr::Client::new(&url.text(), &key.text());
+                let test_done = test.downgrade();
+                let status_done = status.downgrade();
+                spawn_task(
+                    async move {
+                        match client {
+                            Ok(client) => client.system_status().await.map(|status| status.version),
+                            Err(err) => Err(err),
+                        }
+                    },
+                    move |result| {
+                        if let Some(test) = test_done.upgrade() {
+                            test.set_sensitive(true);
+                        }
+                        let Some(status) = status_done.upgrade() else {
+                            return;
+                        };
+                        match result {
+                            Ok(version) if !version.is_empty() => {
+                                status.set_label(&format!("Connected to Lidarr {version}."))
+                            }
+                            Ok(_) => status.set_label("Connected to Lidarr."),
+                            Err(err) => {
+                                status.set_label(&format!("Could not reach Lidarr: {err:#}"))
+                            }
+                        }
+                    },
+                );
+            });
+        }
+        body.append(&test);
+        body.append(&test_status);
+
+        let folder_holder = GtkBox::new(Orientation::Vertical, 0);
+        let quality_holder = GtkBox::new(Orientation::Vertical, 0);
+        let metadata_holder = GtkBox::new(Orientation::Vertical, 0);
+        body.append(&value_row("Root folder", &folder_holder));
+        body.append(&value_row("Quality profile", &quality_holder));
+        body.append(&value_row("Metadata profile", &metadata_holder));
+
+        let profiles_status = note("");
+        profiles_status.set_visible(false);
+        body.append(&profiles_status);
+
+        if let Some(client) = lidarr::Client::from_settings(&settings) {
+            let folder_weak = folder_holder.downgrade();
+            let quality_weak = quality_holder.downgrade();
+            let metadata_weak = metadata_holder.downgrade();
+            let status_weak = profiles_status.downgrade();
+            spawn_task(
+                async move {
+                    tokio::try_join!(
+                        client.root_folders(),
+                        client.quality_profiles(),
+                        client.metadata_profiles(),
+                    )
+                },
+                move |result| match result {
+                    Ok((folders, qualities, metadatas)) => {
+                        let settings = config::load_settings();
+                        if let Some(holder) = folder_weak.upgrade() {
+                            let entries: Vec<(String, String)> = folders
+                                .iter()
+                                .map(|folder| (folder.path.clone(), folder.path.clone()))
+                                .collect();
+                            let selected = entries
+                                .iter()
+                                .position(|(_, path)| *path == settings.lidarr_root_folder)
+                                .unwrap_or(0);
+                            fill_dropdown(&holder, entries, selected, |path| {
+                                save(|settings| settings.lidarr_root_folder = path)
+                            });
+                        }
+                        if let Some(holder) = quality_weak.upgrade() {
+                            let entries: Vec<(String, i64)> = qualities
+                                .iter()
+                                .map(|profile| (profile.name.clone(), profile.id))
+                                .collect();
+                            let selected = entries
+                                .iter()
+                                .position(|(_, id)| *id == settings.lidarr_quality_profile)
+                                .unwrap_or(0);
+                            fill_dropdown(&holder, entries, selected, |id| {
+                                save(|settings| settings.lidarr_quality_profile = id)
+                            });
+                        }
+                        if let Some(holder) = metadata_weak.upgrade() {
+                            let entries: Vec<(String, i64)> = metadatas
+                                .iter()
+                                .map(|profile| (profile.name.clone(), profile.id))
+                                .collect();
+                            let selected = entries
+                                .iter()
+                                .position(|(_, id)| *id == settings.lidarr_metadata_profile)
+                                .unwrap_or(0);
+                            fill_dropdown(&holder, entries, selected, |id| {
+                                save(|settings| settings.lidarr_metadata_profile = id)
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        if let Some(status) = status_weak.upgrade() {
+                            status.set_label(&format!(
+                                "Could not load the Lidarr library settings: {err:#}"
+                            ));
+                            status.set_visible(true);
+                        }
+                    }
+                },
+            );
+        } else {
+            profiles_status.set_label("Connect Lidarr above to choose the request defaults.");
+            profiles_status.set_visible(true);
+        }
+
+        body.append(&note(
+            "Requests are sent to Lidarr and appear in Jellyfin once the library scans the download.",
+        ));
+        section
+    }
+
     // ----- account -----
 
     fn account_section(&self, root: &GtkBox) -> GtkBox {
@@ -782,6 +948,67 @@ fn save(update: impl FnOnce(&mut config::Settings)) {
     if let Err(err) = config::update_settings(update) {
         eprintln!("warning: could not save settings: {err:#}");
     }
+}
+
+/// Runs `action` once, `delay` after the last schedule. A newer schedule
+/// replaces the pending one.
+fn debounce(
+    slot: &Rc<RefCell<Option<glib::SourceId>>>,
+    delay: Duration,
+    action: impl Fn() + 'static,
+) {
+    if let Some(source) = slot.borrow_mut().take() {
+        source.remove();
+    }
+    let slot_for_timeout = slot.clone();
+    let id = glib::timeout_add_local(delay, move || {
+        slot_for_timeout.borrow_mut().take();
+        action();
+        glib::ControlFlow::Break
+    });
+    *slot.borrow_mut() = Some(id);
+}
+
+/// Persists an entry's text a moment after typing stops.
+fn debounce_entry(entry: &Entry, on_change: impl Fn(String) + 'static) {
+    let slot: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+    let on_change = Rc::new(on_change);
+    entry.connect_changed(move |entry| {
+        let value = entry.text().to_string();
+        let on_change = on_change.clone();
+        debounce(&slot, Duration::from_millis(400), move || {
+            on_change(value.clone())
+        });
+    });
+}
+
+/// Replaces a holder's content with a dropdown of `entries`, preselecting
+/// `selected` and persisting the chosen value through `on_select`.
+fn fill_dropdown<T: Clone + 'static>(
+    holder: &GtkBox,
+    entries: Vec<(String, T)>,
+    selected: usize,
+    on_select: impl Fn(T) + 'static,
+) {
+    if entries.is_empty() {
+        return;
+    }
+    let labels: Vec<&str> = entries.iter().map(|(label, _)| label.as_str()).collect();
+    let dropdown = DropDown::from_strings(&labels);
+    dropdown.set_selected(selected.min(entries.len() - 1) as u32);
+    {
+        let entries = entries.clone();
+        let on_select = Rc::new(on_select);
+        dropdown.connect_selected_notify(move |dropdown| {
+            if let Some((_, value)) = entries.get(dropdown.selected() as usize) {
+                on_select(value.clone());
+            }
+        });
+    }
+    while let Some(child) = holder.first_child() {
+        holder.remove(&child);
+    }
+    holder.append(&dropdown);
 }
 
 /// Opens `path` in the user's file manager.

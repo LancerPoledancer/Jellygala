@@ -38,6 +38,10 @@ pub struct Album {
     pub artists: Vec<String>,
     #[serde(default)]
     pub user_data: UserData,
+    /// External ids such as `MusicBrainzAlbum`, used to match Lidarr lookup
+    /// results against the library.
+    #[serde(default)]
+    pub provider_ids: std::collections::HashMap<String, String>,
 }
 
 impl Album {
@@ -359,6 +363,16 @@ async fn search_type<T: serde::de::DeserializeOwned>(
     ];
     let result: QueryResult<T> = client.get_json("/Items", &query).await?;
     Ok(result.items)
+}
+
+/// Searches only albums; used by Discover to tell which Lidarr results are
+/// already in the library.
+pub async fn search_albums(client: &Client, term: &str) -> Result<Vec<Album>> {
+    let term = term.trim();
+    if term.is_empty() {
+        return Ok(Vec::new());
+    }
+    search_type::<Album>(client, "MusicAlbum", term).await
 }
 
 /// Searches artists, albums, tracks, and playlists in parallel.

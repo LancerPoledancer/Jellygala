@@ -862,6 +862,7 @@ dependencies = [
  "png",
  "reqwest",
  "serde",
+ "serde_json",
  "tokio",
  "toml 0.8.23",
 ]

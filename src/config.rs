@@ -45,6 +45,18 @@ pub struct Settings {
     /// Download bitrate: `original`, or a kbps value (`320`, `192`, `128`).
     #[serde(default = "default_download_quality")]
     pub download_quality: String,
+    /// Lidarr connection used by the Discover page (empty = not configured).
+    #[serde(default)]
+    pub lidarr_url: String,
+    #[serde(default)]
+    pub lidarr_api_key: String,
+    /// Lidarr library defaults applied when a requested album is added.
+    #[serde(default)]
+    pub lidarr_root_folder: String,
+    #[serde(default)]
+    pub lidarr_quality_profile: i64,
+    #[serde(default)]
+    pub lidarr_metadata_profile: i64,
 }
 
 fn default_true() -> bool {
@@ -84,6 +96,11 @@ impl Default for Settings {
             crossfade_secs: 0,
             audio_device: String::new(),
             download_quality: default_download_quality(),
+            lidarr_url: String::new(),
+            lidarr_api_key: String::new(),
+            lidarr_root_folder: String::new(),
+            lidarr_quality_profile: 0,
+            lidarr_metadata_profile: 0,
         }
     }
 }
@@ -110,7 +127,15 @@ impl Settings {
         ) {
             self.download_quality = default_download_quality();
         }
+        self.lidarr_url = self.lidarr_url.trim().to_string();
+        self.lidarr_api_key = self.lidarr_api_key.trim().to_string();
+        self.lidarr_root_folder = self.lidarr_root_folder.trim().to_string();
         self
+    }
+
+    /// Whether the Discover page can talk to Lidarr.
+    pub fn lidarr_configured(&self) -> bool {
+        !self.lidarr_url.is_empty() && !self.lidarr_api_key.is_empty()
     }
 }
 

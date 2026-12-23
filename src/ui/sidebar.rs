@@ -126,6 +126,10 @@ impl Sidebar {
         buttons.push((Section::Albums, albums.clone()));
         list.append(&albums);
 
+        let discover = Self::nav_button("system-search-symbolic", "Discover", nav, Route::Discover);
+        buttons.push((Section::Discover, discover.clone()));
+        list.append(&discover);
+
         let downloads = Self::nav_button(
             "folder-download-symbolic",
             "Downloads",
@@ -179,6 +183,7 @@ impl Sidebar {
             Route::Artists => Section::Artists,
             Route::Albums => Section::Albums,
             Route::Downloads => Section::Downloads,
+            Route::Discover => Section::Discover,
             _ => Section::Home,
         };
         {
