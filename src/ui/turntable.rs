@@ -23,24 +23,26 @@ use crate::ui::snapshots::SnapshotBus;
 
 const TURNTABLE_ART_SIZE: u32 = 360;
 
+/// Platter speed of a 33⅓ RPM LP.
+const RPM: f64 = 100.0 / 3.0;
+
 /// Rotation speed in radians per second; the frame clock supplies the time
 /// delta so the record turns at the same speed on any refresh rate.
-const ANGLE_PER_SEC: f64 = 1.36;
+const ANGLE_PER_SEC: f64 = RPM / 60.0 * TAU;
 
-/// Seconds of audio covered by one full scratch rotation of the record.
-const SECONDS_PER_TURN: f64 = 4.0;
+/// Seconds of audio covered by one full scratch rotation of the record: one
+/// platter turn plays exactly as much music as it does on a real record.
+const SECONDS_PER_TURN: f64 = 60.0 / RPM;
 
-/// Minimum gap between seeks while scratching: each one is a network
-/// round-trip to the server as well as a local audio seek.
-const SCRATCH_SEEK: std::time::Duration = std::time::Duration::from_millis(150);
+/// Fastest fling after a scratch, as a multiple of the nominal speed.
+const FLING_MAX: f64 = 8.0 * ANGLE_PER_SEC;
+
+/// Smallest scrub worth a pipeline seek when the record settles. A grab that
+/// barely moved resumes without flushing the stream at all.
+const MIN_SCRUB: f64 = 0.5;
 
 /// Padding kept around the label circle inside its own canvas.
 const LABEL_PAD: f64 = 6.0;
-
-/// The rotating label is rendered at most this many pixels wide and scaled
-/// up: the album art source is only [`TURNTABLE_ART_SIZE`] px, so sampling a
-/// rotated 680px label at fullscreen buys nothing but costs a lot.
-const LABEL_RENDER_CAP: f64 = 420.0;
 
 /// Platter geometry as fractions of the canvas size, shared by the drawing
 /// and hit-testing code. The record is deliberately too large for the panel:
@@ -72,13 +74,11 @@ struct TurntableState {
     /// Coasting speed after a fling, radians per second.
     spin: f64,
     track_id: Option<String>,
-    art: Option<cairo::ImageSurface>,
-    art_token: u64,
     /// Static layers cached for the current canvas size and state.
     vinyl: Option<LayerCache>,
     arm: Option<LayerCache>,
-    /// Low-resolution buffer the rotating label is drawn into.
-    label_scratch: Option<cairo::ImageSurface>,
+    /// The frame-clock tick is installed and running.
+    ticking: bool,
 }
 
 /// One scratch interaction: the platter follows the pointer, the song scrubs
@@ -86,7 +86,7 @@ struct TurntableState {
 struct Scratch {
     state: Rc<RefCell<TurntableState>>,
     controller: Rc<PlaybackController>,
-    label: glib::WeakRef<DrawingArea>,
+    label: glib::WeakRef<crate::ui::record_label::RecordLabel>,
     /// Pointer press point, in the gesture widget's coordinates.
     origin: Cell<(f64, f64)>,
     /// Pointer angle around the disc on the previous update, radians.
@@ -94,8 +94,6 @@ struct Scratch {
     /// Song position when the scratch began, and seconds scrubbed since.
     base: Cell<f64>,
     offset: Cell<f64>,
-    /// Throttles the seek round-trips.
-    last_seek: Cell<Instant>,
     /// Latest angular velocity sample for the fling, radians per second.
     velocity: Cell<f64>,
     last_sample: Cell<Option<(Instant, f64)>>,
@@ -113,7 +111,6 @@ impl Scratch {
         self.offset.set(0.0);
         self.velocity.set(0.0);
         self.last_sample.set(None);
-        self.last_seek.set(Instant::now() - SCRATCH_SEEK);
         // Grabbing a spinning record stops it; playback resumes when the
         // platter comes to rest.
         self.was_playing
@@ -122,6 +119,7 @@ impl Scratch {
             self.controller.toggle();
         }
         self.state.borrow_mut().scratching = true;
+        self.show_position();
     }
 
     fn update(&self, offset_x: f64, offset_y: f64, cx: f64, cy: f64) {
@@ -146,13 +144,15 @@ impl Scratch {
             return;
         }
         state.angle = (state.angle + delta).rem_euclid(TAU);
+        let angle = state.angle;
         drop(state);
         if let Some(label) = self.label.upgrade() {
-            label.queue_draw();
+            label.set_angle(angle);
         }
 
         self.offset
             .set(self.offset.get() + delta / TAU * SECONDS_PER_TURN);
+        self.show_position();
 
         let now = Instant::now();
         if let Some((then, _)) = self.last_sample.get() {
@@ -160,11 +160,6 @@ impl Scratch {
             self.velocity.set(delta / dt);
         }
         self.last_sample.set(Some((now, delta)));
-
-        if now.duration_since(self.last_seek.get()) >= SCRATCH_SEEK {
-            self.last_seek.set(now);
-            self.seek();
-        }
     }
 
     fn end(&self) {
@@ -174,7 +169,18 @@ impl Scratch {
                 return;
             }
             state.scratching = false;
-            let spin = self.velocity.get().clamp(-25.0, 25.0);
+            // Releasing after holding still is not a fling: the last velocity
+            // sample is stale by then.
+            let fresh = self
+                .last_sample
+                .get()
+                .map(|(then, _)| then.elapsed().as_millis() < 120)
+                .unwrap_or(false);
+            let spin = if fresh {
+                self.velocity.get().clamp(-FLING_MAX, FLING_MAX)
+            } else {
+                0.0
+            };
             state.spin = if spin.abs() > 0.5 { spin } else { 0.0 };
             state.spin
         };
@@ -184,51 +190,58 @@ impl Scratch {
         }
     }
 
-    /// Keeps the song following the coasting platter, so a fling scrubs as
-    /// far as it visibly spins.
+    /// Keeps the position following the coasting platter, so a fling scrubs
+    /// as far as it visibly spins.
     fn coast(&self, angle: f64, finished: bool) {
         self.offset
             .set(self.offset.get() + angle / TAU * SECONDS_PER_TURN);
+        self.show_position();
         if finished {
             self.settle();
-            return;
-        }
-        let now = Instant::now();
-        if now.duration_since(self.last_seek.get()) >= SCRATCH_SEEK {
-            self.last_seek.set(now);
-            self.seek();
         }
     }
 
     /// The platter came to rest: land on the scrubbed position and, if the
     /// record was playing when it was grabbed, start it again.
     fn settle(&self) {
-        self.seek();
+        self.controller.set_scrub_position(None);
+        let target = self.target();
+        // A grab that barely moved resumes without flushing the stream.
+        if (target - self.base.get()).abs() >= MIN_SCRUB {
+            self.controller.seek(target as u64);
+        }
         if self.was_playing.replace(false) {
             self.controller.toggle();
         }
     }
 
-    /// Scrubs to the position the platter has turned to. The seek also
-    /// reports the new position to the server, so the play state follows.
-    fn seek(&self) {
+    /// Position the platter has turned to, clamped to the track.
+    fn target(&self) -> f64 {
         let duration = self
             .controller
             .duration_secs()
             .map(|seconds| seconds as f64)
             .unwrap_or(f64::MAX);
-        let target = (self.base.get() + self.offset.get()).clamp(0.0, duration);
-        self.controller.seek(target as u64);
+        (self.base.get() + self.offset.get()).clamp(0.0, duration)
+    }
+
+    /// Shows the platter position without touching the pipeline: the single
+    /// seek happens when the scratch settles.
+    fn show_position(&self) {
+        self.controller
+            .set_scrub_position(Some(self.target() as u64));
     }
 }
 
 /// Wires a drag on `area` into the shared scratch. `center` maps the widget
-/// size to the platter centre; `require_disc` limits the grab to the vinyl.
+/// size to the platter centre; `require_disc` limits the grab to the vinyl;
+/// `wake` restarts the frame-clock tick when a fling needs it.
 fn attach_scratch(
-    area: &DrawingArea,
+    area: &gtk4::Widget,
     scratch: &Rc<Scratch>,
     center: Rc<dyn Fn(i32, i32) -> (f64, f64)>,
     require_disc: bool,
+    wake: Rc<dyn Fn()>,
 ) {
     let gesture = GestureDrag::new();
     gesture.set_button(gdk::BUTTON_PRIMARY);
@@ -259,13 +272,91 @@ fn attach_scratch(
     }
     {
         let scratch = scratch.clone();
-        gesture.connect_drag_end(move |_, _, _| scratch.end());
+        let wake = wake.clone();
+        gesture.connect_drag_end(move |_, _, _| {
+            scratch.end();
+            wake();
+        });
     }
     {
         let scratch = scratch.clone();
         gesture.connect_cancel(move |_, _| scratch.end());
     }
     area.add_controller(gesture);
+}
+
+/// Installs the frame-clock tick if it is not already running. The tick stops
+/// itself once nothing animates, so a paused record lets the frame clock idle.
+fn ensure_tick(
+    canvas: &DrawingArea,
+    state: &Rc<RefCell<TurntableState>>,
+    label: &crate::ui::record_label::RecordLabel,
+    scratch: &Rc<Scratch>,
+) {
+    if state.borrow().ticking {
+        return;
+    }
+    state.borrow_mut().ticking = true;
+    let weak_state = Rc::downgrade(state);
+    let label_weak = label.downgrade();
+    let weak_scratch = Rc::downgrade(scratch);
+    let last_frame = Cell::new(-1i64);
+    canvas.add_tick_callback(move |canvas, clock| {
+        let Some(state) = weak_state.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        let now = clock.frame_time();
+        let previous = last_frame.get();
+        last_frame.set(now);
+        if !canvas.is_mapped() || previous < 0 {
+            return glib::ControlFlow::Continue;
+        }
+        // Clamp the delta so a stalled frame doesn't make the disc jump.
+        let delta = ((now - previous) as f64 / 1_000_000.0).min(0.1);
+        let animations = gtk4::Settings::default()
+            .map(|settings| settings.is_gtk_enable_animations())
+            .unwrap_or(true);
+        let mut state = state.borrow_mut();
+        let mut redraw = false;
+        let mut coast = None;
+        if !state.scratching {
+            // A flung record coasts down before settling; the song
+            // follows the same rotation so the scrub matches the spin.
+            if state.spin.abs() > 0.02 {
+                let turn = state.spin * delta;
+                state.angle = (state.angle + turn).rem_euclid(TAU);
+                state.spin *= 0.9f64.powf(delta * 60.0);
+                let finished = state.spin.abs() < 0.02;
+                if finished {
+                    state.spin = 0.0;
+                }
+                coast = Some((turn, finished));
+                redraw = true;
+            } else if animations && state.playing && state.has_track {
+                state.angle = (state.angle + ANGLE_PER_SEC * delta) % TAU;
+                redraw = true;
+            }
+        }
+        // Nothing moving and no pointer on the record: let the clock idle.
+        if !redraw && !state.scratching {
+            state.ticking = false;
+            return glib::ControlFlow::Break;
+        }
+        let angle = state.angle;
+        drop(state);
+        if let Some((turn, finished)) = coast {
+            if let Some(scratch) = weak_scratch.upgrade() {
+                scratch.coast(turn, finished);
+            }
+        }
+        if redraw {
+            // Only the label rotates; the static record is untouched.
+            if let Some(label) = label_weak.upgrade() {
+                label.set_angle(angle);
+            }
+        }
+        glib::ControlFlow::Continue
+    });
 }
 
 /// Key describing everything a cached layer depends on: canvas size plus the
@@ -275,25 +366,16 @@ struct LayerKey {
     width: i32,
     height: i32,
     light: bool,
-    playing: bool,
     has_track: bool,
     accent: [u64; 4],
 }
 
 impl LayerKey {
-    fn new(
-        width: i32,
-        height: i32,
-        light: bool,
-        playing: bool,
-        has_track: bool,
-        accent: Color,
-    ) -> Self {
+    fn new(width: i32, height: i32, light: bool, has_track: bool, accent: Color) -> Self {
         Self {
             width,
             height,
             light,
-            playing,
             has_track,
             accent: [
                 accent.r.to_bits(),
@@ -376,27 +458,21 @@ pub fn build(
         scratching: false,
         spin: 0.0,
         track_id: None,
-        art: None,
-        art_token: 0,
         vinyl: None,
         arm: None,
-        label_scratch: None,
+        ticking: false,
     }));
 
-    // The rotating label is its own small canvas on top of the static record:
-    // a spinning frame then only repaints the label instead of the full view.
-    let label_canvas = DrawingArea::new();
-    label_canvas.add_css_class("jg-turntable-label");
-    label_canvas.set_halign(Align::Start);
-    label_canvas.set_valign(Align::Start);
-    label_canvas.set_cursor_from_name(Some("pointer"));
-    {
-        let state = state.clone();
-        label_canvas.set_draw_func(move |area, cr, width, _height| {
-            draw_label(area, cr, width, &mut state.borrow_mut());
-        });
-    }
-    overlay.add_overlay(&label_canvas);
+    // The rotating label is its own widget on top of the static record: the
+    // renderer applies its rotation as a transform, so a spinning frame only
+    // repaints the label instead of the full view.
+    let label = crate::ui::record_label::RecordLabel::new();
+    label.add_css_class("jg-turntable-label");
+    label.set_halign(Align::Start);
+    label.set_valign(Align::Start);
+    label.set_cursor_from_name(Some("pointer"));
+    overlay.add_overlay(&label);
+    let label_canvas = label.clone();
 
     let lyrics = crate::ui::lyrics::build(controller, client, bus);
     lyrics.set_margin_end(18);
@@ -473,87 +549,43 @@ pub fn build(
         last_angle: Cell::new(None),
         base: Cell::new(0.0),
         offset: Cell::new(0.0),
-        last_seek: Cell::new(Instant::now()),
         velocity: Cell::new(0.0),
         last_sample: Cell::new(None),
         was_playing: Cell::new(false),
     });
+    let wake: Rc<dyn Fn()> = {
+        let scratch_weak = Rc::downgrade(&scratch);
+        let canvas_weak = canvas.downgrade();
+        let label_weak = label_canvas.downgrade();
+        let state_weak = Rc::downgrade(&state);
+        Rc::new(move || {
+            if let (Some(canvas), Some(label), Some(state), Some(scratch)) = (
+                canvas_weak.upgrade(),
+                label_weak.upgrade(),
+                state_weak.upgrade(),
+                scratch_weak.upgrade(),
+            ) {
+                ensure_tick(&canvas, &state, &label, &scratch);
+            }
+        })
+    };
     attach_scratch(
-        &canvas,
+        canvas.upcast_ref(),
         &scratch,
         Rc::new(|width, height| {
             let (cx, cy, _) = platter(f64::from(width), f64::from(height));
             (cx, cy)
         }),
         true,
+        wake.clone(),
     );
     attach_scratch(
-        &label_canvas,
+        label.upcast_ref(),
         &scratch,
         Rc::new(|width, height| (f64::from(width) / 2.0, f64::from(height) / 2.0)),
         false,
+        wake.clone(),
     );
-    let weak_scratch = Rc::downgrade(&scratch);
-
-    // Animation: driven by the frame clock so the record turns once per
-    // rendered frame (vsync) instead of on a coarse timer. Stops as soon as
-    // the Home view is torn down.
-    {
-        let weak_state = Rc::downgrade(&state);
-        let label_weak = label_canvas.downgrade();
-        let last_frame = Cell::new(-1i64);
-        canvas.add_tick_callback(move |canvas, clock| {
-            let Some(state) = weak_state.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let now = clock.frame_time();
-            let previous = last_frame.get();
-            last_frame.set(now);
-            if !canvas.is_mapped() || previous < 0 {
-                return glib::ControlFlow::Continue;
-            }
-            // Clamp the delta so a stalled frame doesn't make the disc jump.
-            let delta = ((now - previous) as f64 / 1_000_000.0).min(0.1);
-            let animations = gtk4::Settings::default()
-                .map(|settings| settings.is_gtk_enable_animations())
-                .unwrap_or(true);
-            let mut state = state.borrow_mut();
-            let mut redraw = false;
-            let mut coast = None;
-            if !state.scratching {
-                // A flung record coasts down before settling; the song
-                // follows the same rotation so the scrub matches the spin.
-                if state.spin.abs() > 0.02 {
-                    let turn = state.spin * delta;
-                    state.angle = (state.angle + turn).rem_euclid(TAU);
-                    state.spin *= 0.9f64.powf(delta * 60.0);
-                    let finished = state.spin.abs() < 0.02;
-                    if finished {
-                        state.spin = 0.0;
-                    }
-                    coast = Some((turn, finished));
-                    redraw = true;
-                }
-                if animations && state.playing && state.has_track {
-                    state.angle = (state.angle + ANGLE_PER_SEC * delta) % TAU;
-                    redraw = true;
-                }
-            }
-            drop(state);
-            if let Some((turn, finished)) = coast {
-                if let Some(scratch) = weak_scratch.upgrade() {
-                    scratch.coast(turn, finished);
-                }
-            }
-            if redraw {
-                // Only the label rotates; the static record is untouched.
-                if let Some(label) = label_weak.upgrade() {
-                    label.queue_draw();
-                }
-            }
-            glib::ControlFlow::Continue
-        });
-    }
 
     // React to playback changes. Keep widgets and state weak in the shared
     // subscriber so the snapshot bus never retains a torn-down Home page.
@@ -578,65 +610,49 @@ pub fn build(
         let current = snapshot.current_item().cloned();
         let current_id = current.as_ref().map(|item| item.track.track_id.clone());
 
-        let (changed, token, album_id) = {
+        let (changed, album_id) = {
             let mut state = state_rc.borrow_mut();
             let changed = state.track_id != current_id;
             state.playing = playing;
             if changed {
                 state.track_id = current_id.clone();
                 state.has_track = current.is_some();
-                state.art = None;
-                state.art_token = state.art_token.wrapping_add(1);
                 state.angle = 0.0;
             }
             (
                 changed,
-                state.art_token,
                 current
                     .as_ref()
                     .and_then(|item| item.track.album_id.clone()),
             )
         };
+        if playing {
+            wake();
+        }
 
         if changed {
-            if let Some(album_id) = album_id.filter(|id| !id.is_empty()) {
-                let weak_label = weak_label.clone();
-                let weak_state = Rc::downgrade(&state_rc);
-                let art = art.clone();
-                let client = client.clone();
-                art.load(&client, &album_id, TURNTABLE_ART_SIZE, move |texture| {
-                    let Some(texture) = texture else {
-                        return;
-                    };
-                    let surface = texture_to_surface(&texture);
-                    let Some(surface) = surface else {
-                        return;
-                    };
-                    let Some(state_rc) = weak_state.upgrade() else {
-                        return;
-                    };
-                    let applied = {
-                        let mut state = state_rc.borrow_mut();
-                        if state.art_token == token {
-                            state.art = Some(surface);
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if applied {
+            if let Some(label) = weak_label.upgrade() {
+                let album_id = album_id.filter(|id| !id.is_empty());
+                if album_id.is_none() {
+                    label.set_art(None);
+                }
+                if let Some(album_id) = album_id {
+                    let weak_label = weak_label.clone();
+                    let art = art.clone();
+                    let client = client.clone();
+                    art.load(&client, &album_id, TURNTABLE_ART_SIZE, move |texture| {
+                        let Some(texture) = texture else {
+                            return;
+                        };
                         if let Some(label) = weak_label.upgrade() {
-                            label.queue_draw();
+                            label.set_art(Some(texture));
                         }
-                    }
-                });
+                    });
+                }
             }
         }
 
         canvas.queue_draw();
-        if let Some(label) = weak_label.upgrade() {
-            label.queue_draw();
-        }
     });
 
     {
@@ -646,68 +662,6 @@ pub fn build(
     apply(&controller.snapshot());
 
     root
-}
-
-fn texture_to_surface(texture: &gdk::Texture) -> Option<cairo::ImageSurface> {
-    let png_bytes = texture.save_to_png_bytes();
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes.as_ref()));
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info().ok()?;
-    let mut buffer = vec![0u8; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut buffer).ok()?;
-    let width = info.width as i32;
-    let height = info.height as i32;
-    if width <= 0 || height <= 0 {
-        return None;
-    }
-    let pixels = &buffer[..info.buffer_size()];
-    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).ok()?;
-    let stride = surface.stride() as usize;
-    {
-        let mut data = surface.data().ok()?;
-        let channels = match info.color_type {
-            png::ColorType::Rgba => 4,
-            png::ColorType::Rgb => 3,
-            png::ColorType::GrayscaleAlpha => 2,
-            png::ColorType::Grayscale => 1,
-            png::ColorType::Indexed => return None,
-        };
-        for y in 0..height as usize {
-            for x in 0..width as usize {
-                let src = (y * width as usize + x) * channels;
-                let (r, g, b, a) = match channels {
-                    4 => (
-                        pixels[src] as u16,
-                        pixels[src + 1] as u16,
-                        pixels[src + 2] as u16,
-                        pixels[src + 3] as u16,
-                    ),
-                    3 => (
-                        pixels[src] as u16,
-                        pixels[src + 1] as u16,
-                        pixels[src + 2] as u16,
-                        255,
-                    ),
-                    2 => {
-                        let gray = pixels[src] as u16;
-                        (gray, gray, gray, pixels[src + 1] as u16)
-                    }
-                    _ => {
-                        let gray = pixels[src] as u16;
-                        (gray, gray, gray, 255)
-                    }
-                };
-                let alpha = a.min(255);
-                let dst = y * stride + x * 4;
-                // Cairo ARGB32 is native-endian premultiplied BGRA on Linux.
-                data[dst] = (b * alpha / 255) as u8;
-                data[dst + 1] = (g * alpha / 255) as u8;
-                data[dst + 2] = (r * alpha / 255) as u8;
-                data[dst + 3] = alpha as u8;
-            }
-        }
-    }
-    Some(surface)
 }
 
 #[derive(Clone, Copy)]
@@ -732,16 +686,6 @@ impl Color {
         Self {
             a: alpha.clamp(0.0, 1.0),
             ..self
-        }
-    }
-
-    fn mix(self, other: Self, amount: f64) -> Self {
-        let t = amount.clamp(0.0, 1.0);
-        Self {
-            r: self.r + (other.r - self.r) * t,
-            g: self.g + (other.g - self.g) * t,
-            b: self.b + (other.b - self.b) * t,
-            a: self.a + (other.a - self.a) * t,
         }
     }
 }
@@ -792,7 +736,7 @@ fn disc_hit(width: i32, height: i32, x: f64, y: f64) -> bool {
 }
 
 /// Paints the static record body: shadow, vinyl disc, grooves, and sheen.
-fn draw_vinyl_body(cr: &cairo::Context, cx: f64, cy: f64, disc_r: f64, light: bool, playing: bool) {
+fn draw_vinyl_body(cr: &cairo::Context, cx: f64, cy: f64, disc_r: f64, light: bool) {
     cr.set_source_rgba(0.0, 0.0, 0.0, if light { 0.18 } else { 0.45 });
     cr.arc(cx + 2.0, cy + 4.0, disc_r + 4.0, 0.0, TAU);
     cr.fill().ok();
@@ -817,7 +761,7 @@ fn draw_vinyl_body(cr: &cairo::Context, cx: f64, cy: f64, disc_r: f64, light: bo
         let fraction = 0.39 + (index as f64 / 18.0) * 0.59;
         let radius = disc_r * fraction;
         let alpha = if index % 2 == 0 { 0.055 } else { 0.03 };
-        cr.set_source_rgba(1.0, 1.0, 1.0, if playing { alpha } else { alpha * 0.6 });
+        cr.set_source_rgba(1.0, 1.0, 1.0, alpha);
         cr.set_line_width(0.7);
         cr.arc(cx, cy, radius, 0.0, TAU);
         cr.stroke().ok();
@@ -856,11 +800,10 @@ fn draw(
     // sizes and does not rotate, so it is cached in an offscreen surface; the
     // rotating label lives in its own canvas above this one.
     let (cx, cy, disc_r) = platter(w, h);
-    let playing = state.playing;
     let has_track = state.has_track;
-    let key = LayerKey::new(width, height, light, playing, has_track, accent);
+    let key = LayerKey::new(width, height, light, has_track, accent);
     if let Some(surface) = cached_layer(&mut state.vinyl, key.clone(), |scratch| {
-        draw_vinyl_body(scratch, cx, cy, disc_r, light, playing);
+        draw_vinyl_body(scratch, cx, cy, disc_r, light);
     }) {
         cr.set_source_surface(&surface, 0.0, 0.0).ok();
         cr.paint().ok();
@@ -875,184 +818,6 @@ fn draw(
         cr.set_source_surface(&surface, 0.0, 0.0).ok();
         cr.paint().ok();
     }
-}
-
-/// Paints the rotating center label. At large sizes it is rendered into a
-/// small buffer first and scaled up: the art source is small anyway, and the
-/// rotated sampling cost grows with the square of the label size.
-fn draw_label(area: &DrawingArea, cr: &cairo::Context, side: i32, state: &mut TurntableState) {
-    let size = f64::from(side);
-    if size < 2.0 {
-        return;
-    }
-    let accent = Color::from_gdk(area.color());
-    let light = prefers_light(area.upcast_ref());
-    let art = state.art.clone();
-    let angle = state.angle;
-
-    if size > LABEL_RENDER_CAP {
-        let render_side = LABEL_RENDER_CAP as i32;
-        let valid = state.label_scratch.as_ref().is_some_and(|surface| {
-            surface.width() == render_side && surface.height() == render_side
-        });
-        if !valid {
-            state.label_scratch =
-                cairo::ImageSurface::create(cairo::Format::ARgb32, render_side, render_side).ok();
-        }
-        if let Some(surface) = state.label_scratch.clone() {
-            if let Ok(scratch) = cairo::Context::new(&surface) {
-                scratch.set_operator(cairo::Operator::Source);
-                scratch.set_source_rgba(0.0, 0.0, 0.0, 0.0);
-                scratch.paint().ok();
-                scratch.set_operator(cairo::Operator::Over);
-                paint_label(
-                    &scratch,
-                    LABEL_RENDER_CAP,
-                    LABEL_PAD * LABEL_RENDER_CAP / size,
-                    accent,
-                    light,
-                    art.as_ref(),
-                    angle,
-                );
-            }
-            cr.save().ok();
-            let factor = size / LABEL_RENDER_CAP;
-            cr.scale(factor, factor);
-            cr.set_source_surface(&surface, 0.0, 0.0).ok();
-            cr.paint().ok();
-            cr.restore().ok();
-            return;
-        }
-    }
-    paint_label(cr, size, LABEL_PAD, accent, light, art.as_ref(), angle);
-}
-
-/// Draws the label at `size`, keeping a `pad` margin to the canvas edge.
-#[allow(clippy::too_many_arguments)]
-fn paint_label(
-    cr: &cairo::Context,
-    size: f64,
-    pad: f64,
-    accent: Color,
-    light: bool,
-    art: Option<&cairo::ImageSurface>,
-    angle: f64,
-) {
-    let cx = size / 2.0;
-    let cy = size / 2.0;
-    let label_r = cx - pad;
-    if label_r <= 0.0 {
-        return;
-    }
-    cr.set_line_join(cairo::LineJoin::Round);
-    cr.set_line_cap(cairo::LineCap::Round);
-
-    cr.save().ok();
-    cr.arc(cx, cy, label_r, 0.0, TAU);
-    cr.clip();
-    if let Some(surface) = art {
-        let art_w = surface.width() as f64;
-        let art_h = surface.height() as f64;
-        if art_w > 0.0 && art_h > 0.0 {
-            let scale = (2.0 * label_r) / art_w.min(art_h);
-            cr.save().ok();
-            cr.translate(cx, cy);
-            cr.rotate(angle);
-            cr.scale(scale, scale);
-            cr.translate(-art_w / 2.0, -art_h / 2.0);
-            let _ = cr.set_source_surface(surface, 0.0, 0.0);
-            let _ = cr.paint();
-            cr.restore().ok();
-        }
-    } else {
-        let label_gradient = cairo::RadialGradient::new(
-            cx - label_r * 0.3,
-            cy - label_r * 0.3,
-            1.0,
-            cx,
-            cy,
-            label_r,
-        );
-        let center = if light {
-            accent.mix(
-                Color {
-                    r: 1.0,
-                    g: 1.0,
-                    b: 1.0,
-                    a: 1.0,
-                },
-                0.55,
-            )
-        } else {
-            accent.mix(
-                Color {
-                    r: 0.08,
-                    g: 0.07,
-                    b: 0.06,
-                    a: 1.0,
-                },
-                0.45,
-            )
-        };
-        let edge = accent.mix(
-            Color {
-                r: 0.05,
-                g: 0.04,
-                b: 0.04,
-                a: 1.0,
-            },
-            0.35,
-        );
-        label_gradient.add_color_stop_rgba(0.0, center.r, center.g, center.b, 1.0);
-        label_gradient.add_color_stop_rgba(1.0, edge.r, edge.g, edge.b, 1.0);
-        cr.arc(cx, cy, label_r, 0.0, TAU);
-        let _ = cr.set_source(&label_gradient);
-        cr.fill().ok();
-        cr.save().ok();
-        cr.translate(cx, cy);
-        cr.rotate(angle);
-        set_color(cr, accent.with_alpha(if light { 0.5 } else { 0.65 }));
-        cr.set_line_width(1.2);
-        for radius in [label_r * 0.76, label_r * 0.52] {
-            cr.arc(0.0, 0.0, radius, 0.0, TAU);
-            cr.stroke().ok();
-        }
-        cr.move_to(0.0, -label_r * 0.55);
-        cr.line_to(label_r * 0.30, 0.0);
-        cr.line_to(0.0, label_r * 0.55);
-        cr.line_to(-label_r * 0.30, 0.0);
-        cr.close_path();
-        cr.stroke().ok();
-        cr.restore().ok();
-    }
-    cr.restore().ok();
-
-    // Label edge and spindle.
-    set_color(cr, accent.with_alpha(0.55));
-    cr.set_line_width(1.2);
-    cr.arc(cx, cy, label_r, 0.0, TAU);
-    cr.stroke().ok();
-    cr.set_source_rgba(0.0, 0.0, 0.0, 0.55);
-    cr.arc(cx, cy, 5.0, 0.0, TAU);
-    cr.fill().ok();
-    let spindle = cairo::RadialGradient::new(cx - 1.2, cy - 1.2, 0.2, cx, cy, 4.2);
-    spindle.add_color_stop_rgba(0.0, 0.96, 0.93, 0.86, 1.0);
-    spindle.add_color_stop_rgba(1.0, accent.r * 0.7, accent.g * 0.7, accent.b * 0.7, 1.0);
-    cr.arc(cx, cy, 4.2, 0.0, TAU);
-    let _ = cr.set_source(&spindle);
-    cr.fill().ok();
-
-    let dot_angle = angle - 0.6;
-    let dot_r = label_r * 0.92;
-    set_color(cr, accent.with_alpha(0.65));
-    cr.arc(
-        cx + dot_angle.cos() * dot_r,
-        cy + dot_angle.sin() * dot_r,
-        1.4,
-        0.0,
-        TAU,
-    );
-    cr.fill().ok();
 }
 
 /// Paints the tonearm: stand-off, tube, and headshell.

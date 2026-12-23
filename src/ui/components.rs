@@ -5,10 +5,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
+use gtk4::subclass::prelude::ObjectSubclassIsExt;
 use gtk4::{
-    Align, Box as GtkBox, Button, Entry, EventControllerMotion, EventControllerScroll,
-    EventControllerScrollFlags, FlowBox, GestureClick, Image, Label, ListBox, ListBoxRow,
+    gdk, gio, glib, Align, Box as GtkBox, Button, Entry, EventControllerMotion,
+    EventControllerScroll, EventControllerScrollFlags, FlowBox, GestureClick, Image, Label,
     Orientation, Overlay, Picture, PolicyType, ScrolledWindow, SelectionMode,
+    SignalListItemFactory,
 };
 
 use crate::jellyfin::api::{self, Album, Artist, Track};
@@ -16,7 +18,7 @@ use crate::jellyfin::client::Unauthorized;
 use crate::playback_controller::AlbumContext;
 use crate::ui::nav::{AlbumRef, Route, Section, UiContext};
 use crate::ui::spawn_task;
-use crate::ui::track_menu::TrackMenu;
+use crate::ui::track_menu::{TrackMenu, WeakTrackMenu};
 
 pub fn format_time(seconds: u64) -> String {
     let minutes = seconds / 60;
@@ -424,86 +426,457 @@ where
     button
 }
 
-/// Finds the row showing a track, by the item id stored in its widget name.
-fn row_for_track(list: &ListBox, track_id: &str) -> Option<ListBoxRow> {
-    let mut child = list.first_child();
-    while let Some(widget) = child {
-        let next = widget.next_sibling();
-        if let Some(row) = widget.downcast_ref::<ListBoxRow>() {
-            if row.widget_name() == track_id {
-                return Some(row.clone());
-            }
-        }
-        child = next;
+/// One track in a virtualized list: rows are recycled, so the item is the
+/// stable home of the track's data.
+mod track_item {
+    use super::*;
+    use gtk4::subclass::prelude::*;
+
+    #[derive(Default)]
+    pub struct TrackItem {
+        pub track: RefCell<Option<Track>>,
+        pub now_playing: Cell<bool>,
     }
-    None
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for TrackItem {
+        const NAME: &'static str = "JgTrackItem";
+        type Type = super::TrackItem;
+        type ParentType = glib::Object;
+    }
+
+    impl ObjectImpl for TrackItem {}
 }
 
-/// Fills or dims the little heart next to a row's duration.
-fn set_row_liked(row: &ListBoxRow, liked: bool) {
-    fn find(widget: &gtk4::Widget) -> Option<Button> {
-        if widget.has_css_class("jg-row-like") {
-            return widget.clone().downcast::<Button>().ok();
-        }
-        let mut child = widget.first_child();
-        while let Some(node) = child {
-            if let Some(found) = find(&node) {
-                return Some(found);
-            }
-            child = node.next_sibling();
-        }
-        None
+glib::wrapper! {
+    pub struct TrackItem(ObjectSubclass<track_item::TrackItem>);
+}
+
+impl TrackItem {
+    fn new(track: Track) -> Self {
+        let item: Self = glib::Object::new();
+        *item.imp().track.borrow_mut() = Some(track);
+        item
     }
-    if let Some(heart) = row.child().and_then(|body| find(&body)) {
-        if liked {
-            heart.add_css_class("liked");
-        } else {
-            heart.remove_css_class("liked");
+
+    fn track(&self) -> Track {
+        self.imp()
+            .track
+            .borrow()
+            .clone()
+            .expect("track item without a track")
+    }
+
+    fn is_now_playing(&self) -> bool {
+        self.imp().now_playing.get()
+    }
+
+    /// Returns whether the flag changed.
+    fn set_now_playing(&self, now: bool) -> bool {
+        self.imp().now_playing.replace(now) != now
+    }
+
+    fn set_favorite(&self, favorite: bool) {
+        if let Some(track) = self.imp().track.borrow_mut().as_mut() {
+            track.user_data.is_favorite = favorite;
+            track.user_data.likes = if favorite { Some(true) } else { None };
         }
-        heart.set_tooltip_text(Some(if liked { "Unlike" } else { "Like" }));
+    }
+}
+
+/// Per-list state shared by every recycled row.
+struct ListContext {
+    ctx: UiContext,
+    options: TrackListOptions,
+    model: gio::ListStore,
+    /// Index of the track the context menu was opened for.
+    target: Rc<RefCell<Option<usize>>>,
+    menu: WeakTrackMenu,
+    menu_box: GtkBox,
+    /// Refreshes the menu labels for `target`.
+    sync: Rc<dyn Fn()>,
+    /// Widget the menu anchors to.
+    anchor: gtk4::Widget,
+}
+
+impl ListContext {
+    fn open_menu(&self, index: usize, x: f64, y: f64) {
+        *self.target.borrow_mut() = Some(index);
+        (self.sync)();
+        if let Some(menu) = self.menu.upgrade() {
+            menu.open(&self.anchor, x, y, &self.menu_box);
+        }
+    }
+}
+
+/// The widgets a row owns for its whole life; only their contents change on
+/// rebind.
+#[derive(Default)]
+struct RowWidgets {
+    index: Option<Label>,
+    picture: Option<Picture>,
+    title: Option<Label>,
+    sub: Option<Label>,
+    like: Option<Button>,
+    duration: Option<Label>,
+}
+
+/// What the row currently shows.
+#[derive(Clone)]
+struct Bound {
+    track: Track,
+    index: usize,
+}
+
+mod track_row {
+    use super::*;
+    use gtk4::subclass::prelude::*;
+
+    #[derive(Default)]
+    pub struct TrackRow {
+        pub(super) context: RefCell<Option<Rc<ListContext>>>,
+        pub(super) widgets: RefCell<RowWidgets>,
+        pub(super) bound: RefCell<Option<Bound>>,
+        /// Bumped on every bind so late artwork cannot land on a reused row.
+        pub token: Cell<u64>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for TrackRow {
+        const NAME: &'static str = "JgTrackRow";
+        type Type = super::TrackRow;
+        type ParentType = GtkBox;
+    }
+
+    impl ObjectImpl for TrackRow {}
+    impl WidgetImpl for TrackRow {}
+    impl BoxImpl for TrackRow {}
+}
+
+glib::wrapper! {
+    pub struct TrackRow(ObjectSubclass<track_row::TrackRow>)
+        @extends gtk4::Widget, GtkBox,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
+}
+
+impl TrackRow {
+    fn new(context: &Rc<ListContext>) -> Self {
+        let row: Self = glib::Object::new();
+        row.add_css_class("jg-row");
+        row.add_css_class("jg-row-box");
+        // GtkListView lays rows out at their minimum height; the box's own
+        // measure is smaller than a cover row, so ask for the full height.
+        row.set_size_request(-1, if context.options.thumbnails { 54 } else { 44 });
+
+        let marker = GtkBox::new(Orientation::Vertical, 0);
+        marker.add_css_class("jg-row-marker");
+        marker.set_size_request(3, 16);
+        marker.set_valign(Align::Center);
+
+        let index = Label::builder().label("").xalign(0.0).build();
+        index.add_css_class("jg-row-index");
+
+        let title = Label::builder()
+            .label("")
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build();
+        title.add_css_class("jg-row-title");
+
+        let sub = Label::builder()
+            .label("")
+            .xalign(0.0)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build();
+        sub.add_css_class("jg-row-sub");
+
+        let text = GtkBox::new(Orientation::Vertical, 0);
+        text.set_hexpand(true);
+        text.set_valign(Align::Center);
+        text.append(&title);
+        text.append(&sub);
+
+        let like = Button::new();
+        like.add_css_class("jg-row-like");
+        like.set_valign(Align::Center);
+        let like_glyph = Label::new(Some("♥"));
+        like_glyph.add_css_class("jg-row-like-glyph");
+        like.set_child(Some(&like_glyph));
+
+        let duration = Label::builder()
+            .label("")
+            .xalign(1.0)
+            .width_chars(5)
+            .build();
+        duration.add_css_class("jg-row-duration");
+        duration.set_valign(Align::Center);
+
+        let menu = track_menu_button();
+
+        let picture = context.options.thumbnails.then(|| {
+            let picture = Picture::new();
+            picture.set_content_fit(gtk4::ContentFit::Cover);
+            picture.set_can_shrink(true);
+            picture.set_size_request(42, 42);
+            picture.set_halign(Align::Center);
+            picture.set_valign(Align::Center);
+            picture.add_css_class("jg-row-cover");
+            picture
+        });
+
+        let remove = context.options.on_remove.as_ref().map(|_| {
+            let remove = Button::with_label("×");
+            remove.add_css_class("jg-queue-remove");
+            remove.set_tooltip_text(Some("Remove from the playlist"));
+            remove
+        });
+
+        row.append(&marker);
+        row.append(&index);
+        if let Some(picture) = &picture {
+            row.append(picture);
+        }
+        row.append(&text);
+        row.append(&like);
+        row.append(&duration);
+        row.append(&menu);
+        if let Some(remove) = &remove {
+            row.append(remove);
+        }
+
+        {
+            let weak = row.downgrade();
+            like.connect_clicked(move |_| {
+                let Some(row) = weak.upgrade() else {
+                    return;
+                };
+                let Some(bound) = row.imp().bound.borrow().clone() else {
+                    return;
+                };
+                let Some(context) = row.imp().context.borrow().clone() else {
+                    return;
+                };
+                toggle_like(&context, bound.index);
+            });
+        }
+        {
+            let weak = row.downgrade();
+            menu.connect_clicked(move |button| {
+                let Some(row) = weak.upgrade() else {
+                    return;
+                };
+                let Some(bound) = row.imp().bound.borrow().clone() else {
+                    return;
+                };
+                let Some(context) = row.imp().context.borrow().clone() else {
+                    return;
+                };
+                if let Some(bounds) = button.compute_bounds(&context.anchor) {
+                    context.open_menu(
+                        bound.index,
+                        f64::from(bounds.x()),
+                        f64::from(bounds.y()) + f64::from(bounds.height()),
+                    );
+                }
+            });
+        }
+        if let Some(remove) = &remove {
+            let weak = row.downgrade();
+            remove.connect_clicked(move |_| {
+                let Some(row) = weak.upgrade() else {
+                    return;
+                };
+                let Some(bound) = row.imp().bound.borrow().clone() else {
+                    return;
+                };
+                let Some(context) = row.imp().context.borrow().clone() else {
+                    return;
+                };
+                context.model.remove(bound.index as u32);
+                if let Some(on_remove) = &context.options.on_remove {
+                    on_remove(bound.track.clone());
+                }
+            });
+        }
+        {
+            // Row activation: clicking the row body plays it. Child buttons
+            // claim their own clicks first, so this never fires for them.
+            let weak = row.downgrade();
+            let gesture = GestureClick::new();
+            gesture.set_button(gtk4::gdk::BUTTON_PRIMARY);
+            gesture.connect_released(move |_, _, _, _| {
+                let Some(row) = weak.upgrade() else {
+                    return;
+                };
+                let Some(bound) = row.imp().bound.borrow().clone() else {
+                    return;
+                };
+                let Some(context) = row.imp().context.borrow().clone() else {
+                    return;
+                };
+                let tracks: Vec<Track> = (0..context.model.n_items())
+                    .filter_map(|index| context.model.item(index).and_downcast::<TrackItem>())
+                    .map(|item| item.track())
+                    .collect();
+                context
+                    .options
+                    .source
+                    .play(&context.ctx.controller, &tracks, bound.index);
+            });
+            row.add_controller(gesture);
+        }
+        {
+            let weak = row.downgrade();
+            let gesture = GestureClick::new();
+            gesture.set_button(3);
+            gesture.connect_pressed(move |_, _, x, y| {
+                let Some(row) = weak.upgrade() else {
+                    return;
+                };
+                let Some(bound) = row.imp().bound.borrow().clone() else {
+                    return;
+                };
+                let Some(context) = row.imp().context.borrow().clone() else {
+                    return;
+                };
+                if let Some(bounds) = row.compute_bounds(&context.anchor) {
+                    context.open_menu(
+                        bound.index,
+                        f64::from(bounds.x()) + x,
+                        f64::from(bounds.y()) + y,
+                    );
+                }
+            });
+            row.add_controller(gesture);
+        }
+
+        *row.imp().context.borrow_mut() = Some(context.clone());
+        *row.imp().widgets.borrow_mut() = RowWidgets {
+            index: Some(index),
+            picture,
+            title: Some(title),
+            sub: Some(sub),
+            like: Some(like),
+            duration: Some(duration),
+        };
+        row
+    }
+
+    fn bind(&self, item: &TrackItem, position: usize) {
+        let token = self.imp().token.get().wrapping_add(1);
+        self.imp().token.set(token);
+        let Some(context) = self.imp().context.borrow().clone() else {
+            return;
+        };
+        let track = item.track();
+        {
+            let widgets = self.imp().widgets.borrow();
+            if let Some(index) = &widgets.index {
+                index.set_label(
+                    &track
+                        .index_number
+                        .unwrap_or((position + 1) as i32)
+                        .to_string(),
+                );
+            }
+            if let Some(title) = &widgets.title {
+                title.set_label(&track.name);
+            }
+            let mut secondary_parts: Vec<String> = Vec::new();
+            if context.options.show_artist {
+                secondary_parts.push(track.artist_name());
+            }
+            if context.options.show_album {
+                secondary_parts.push(track.album_name());
+            }
+            let secondary = secondary_parts.join("  ·  ");
+            if let Some(sub) = &widgets.sub {
+                sub.set_label(&secondary);
+                sub.set_visible(!secondary.is_empty());
+            }
+            if let Some(like) = &widgets.like {
+                let liked = track.is_favorite();
+                if liked {
+                    like.add_css_class("liked");
+                } else {
+                    like.remove_css_class("liked");
+                }
+                like.set_tooltip_text(Some(if liked { "Unlike" } else { "Like" }));
+            }
+            if let Some(duration) = &widgets.duration {
+                match track.duration_secs() {
+                    Some(seconds) => {
+                        duration.set_label(&format_time(seconds));
+                        duration.set_visible(true);
+                    }
+                    None => duration.set_visible(false),
+                }
+            }
+            if let Some(picture) = &widgets.picture {
+                let album_id = track.album_id.clone().unwrap_or_default();
+                if album_id.is_empty() {
+                    picture.set_paintable(None::<&gdk::Texture>);
+                } else {
+                    let weak = self.downgrade();
+                    let picture = picture.clone();
+                    context
+                        .ctx
+                        .art
+                        .load(&context.ctx.client, &album_id, 42, move |texture| {
+                            let Some(row) = weak.upgrade() else {
+                                return;
+                            };
+                            if row.imp().token.get() != token {
+                                return;
+                            }
+                            if let Some(texture) = texture {
+                                picture.set_paintable(Some(&texture));
+                            }
+                        });
+                }
+            }
+        }
+        if item.is_now_playing() {
+            self.add_css_class("jg-now-playing");
+        } else {
+            self.remove_css_class("jg-now-playing");
+        }
+        *self.imp().bound.borrow_mut() = Some(Bound {
+            track,
+            index: position,
+        });
+    }
+
+    fn unbind(&self) {
+        self.imp().token.set(self.imp().token.get().wrapping_add(1));
+        *self.imp().bound.borrow_mut() = None;
+        self.remove_css_class("jg-now-playing");
     }
 }
 
 /// Toggles the like for the track at `index`: the Liked Songs favorite and
 /// the thumbs rating move together, and every heart for the track updates.
-fn toggle_like(
-    ctx: &UiContext,
-    list: &ListBox,
-    tracks: &Rc<RefCell<Vec<Track>>>,
-    options: &TrackListOptions,
-    index: usize,
-) {
-    let Some(track) = tracks.borrow().get(index).cloned() else {
+fn toggle_like(context: &Rc<ListContext>, index: usize) {
+    let Some(item) = context.model.item(index as u32).and_downcast::<TrackItem>() else {
         return;
     };
+    let track = item.track();
     let next = !track.is_favorite();
-    let rating = if next { Some(true) } else { None };
     let item_id = track.id.clone();
-    let client = ctx.client.clone();
-    let ctx_done = ctx.clone();
-    let tracks = tracks.clone();
-    let list = list.clone();
-    let options = options.clone();
+    let client = context.ctx.client.clone();
+    let ctx_done = context.ctx.clone();
+    let context = context.clone();
     spawn_task(
         async move { api::set_liked(&client, &track.id, next).await },
         move |result| match result {
             Ok(()) => {
-                if let Some(track) = tracks.borrow_mut().get_mut(index) {
-                    track.user_data.is_favorite = next;
-                    track.user_data.likes = rating;
-                }
+                item.set_favorite(next);
+                context.model.items_changed(index as u32, 1, 1);
                 ctx_done.liked.set(&item_id, next);
-                if !next && options.remove_on_unfavorite {
-                    if let Some(row) = list.row_at_index(index as i32) {
-                        list.remove(&row);
-                    }
-                    {
-                        let mut tracks = tracks.borrow_mut();
-                        if index < tracks.len() {
-                            tracks.remove(index);
-                        }
-                    }
-                    if let Some(callback) = &options.on_track_removed {
+                if !next && context.options.remove_on_unfavorite {
+                    context.model.remove(index as u32);
+                    if let Some(callback) = &context.options.on_track_removed {
                         callback(index);
                     }
                 }
@@ -511,22 +884,6 @@ fn toggle_like(
             Err(err) => report_action_error(&ctx_done, "update the like", &err),
         },
     );
-}
-
-pub fn mark_now_playing(list: &ListBox, track_id: Option<&str>) {
-    let mut child = list.first_child();
-    while let Some(widget) = child {
-        let next = widget.next_sibling();
-        if let Some(row) = widget.downcast_ref::<ListBoxRow>() {
-            let is_current = track_id.map(|id| row.widget_name() == id).unwrap_or(false);
-            if is_current {
-                row.add_css_class("jg-now-playing");
-            } else {
-                row.remove_css_class("jg-now-playing");
-            }
-        }
-        child = next;
-    }
 }
 
 /// How a track list turns row activations and queue actions into playback.
@@ -633,23 +990,15 @@ pub fn build_track_list(
     ctx: &UiContext,
     initial_tracks: Vec<Track>,
     options: TrackListOptions,
-) -> ListBox {
-    let list = ListBox::builder()
-        .selection_mode(SelectionMode::Single)
-        .build();
-    list.add_css_class("jg-list");
-    list.add_css_class("jg-track-list");
-
-    let tracks: Rc<RefCell<Vec<Track>>> = Rc::new(RefCell::new(initial_tracks));
+) -> gtk4::ListView {
+    let model = gio::ListStore::new::<TrackItem>();
+    for track in initial_tracks {
+        model.append(&TrackItem::new(track));
+    }
 
     // ----- shared row menu: right-click and the row's … button -----
     // The menu is a layer in the window overlay; the page host gives it a
     // stable coordinate space to anchor to.
-    let anchor: gtk4::Widget = ctx
-        .nav
-        .host_widget()
-        .map(|host| host.upcast())
-        .unwrap_or_else(|| list.clone().upcast());
     let menu_box = GtkBox::new(Orientation::Vertical, 2);
     // Handlers stored inside the menu hold it weakly: the menu owns them.
     let menu_weak = ctx.track_menu.downgrade();
@@ -683,10 +1032,19 @@ pub fn build_track_list(
         menu_box.append(&download);
     }
 
+    let track_at = {
+        let model = model.clone();
+        move |index: usize| {
+            model
+                .item(index as u32)
+                .and_downcast::<TrackItem>()
+                .map(|item| item.track())
+        }
+    };
     {
         let controller = ctx.controller.clone();
         let options = options.clone();
-        let tracks = tracks.clone();
+        let track_at = track_at.clone();
         let target = target.clone();
         let close_menu = close_menu.clone();
         play_next.connect_clicked(move |_| {
@@ -694,16 +1052,15 @@ pub fn build_track_list(
             let Some(index) = *target.borrow() else {
                 return;
             };
-            let tracks = tracks.borrow();
-            if let Some(track) = tracks.get(index) {
-                options.source.play_next(&controller, track);
+            if let Some(track) = track_at(index) {
+                options.source.play_next(&controller, &track);
             }
         });
     }
     {
         let controller = ctx.controller.clone();
         let options = options.clone();
-        let tracks = tracks.clone();
+        let track_at = track_at.clone();
         let target = target.clone();
         let close_menu = close_menu.clone();
         add_queue.connect_clicked(move |_| {
@@ -711,17 +1068,16 @@ pub fn build_track_list(
             let Some(index) = *target.borrow() else {
                 return;
             };
-            let tracks = tracks.borrow();
-            if let Some(track) = tracks.get(index) {
+            if let Some(track) = track_at(index) {
                 options
                     .source
-                    .add_to_queue(&controller, std::slice::from_ref(track));
+                    .add_to_queue(&controller, std::slice::from_ref(&track));
             }
         });
     }
     {
         let ctx = ctx.clone();
-        let tracks = tracks.clone();
+        let track_at = track_at.clone();
         let target = target.clone();
         let menu_weak = menu_weak.clone();
         let menu_box = menu_box.clone();
@@ -729,7 +1085,7 @@ pub fn build_track_list(
             let Some(index) = *target.borrow() else {
                 return;
             };
-            let track = tracks.borrow().get(index).cloned();
+            let track = track_at(index);
             if let (Some(track), Some(menu)) = (track, menu_weak.upgrade()) {
                 show_playlist_chooser(&ctx, &menu, &menu_box, &track);
             }
@@ -737,7 +1093,7 @@ pub fn build_track_list(
     }
     {
         let ctx = ctx.clone();
-        let tracks = tracks.clone();
+        let track_at = track_at.clone();
         let target = target.clone();
         let close_menu = close_menu.clone();
         download.connect_clicked(move |_| {
@@ -745,41 +1101,24 @@ pub fn build_track_list(
             let Some(index) = *target.borrow() else {
                 return;
             };
-            let track = tracks.borrow().get(index).cloned();
-            if let Some(track) = track {
+            if let Some(track) = track_at(index) {
                 let client = ctx.client.clone();
                 ctx.downloads
                     .download_tracks(&client, std::slice::from_ref(&track));
             }
         });
     }
-    {
-        let ctx = ctx.clone();
-        let tracks = tracks.clone();
-        let target = target.clone();
-        let close_menu = close_menu.clone();
-        let list = list.clone();
-        let options = options.clone();
-        like.connect_clicked(move |_| {
-            close_menu();
-            let Some(index) = *target.borrow() else {
-                return;
-            };
-            toggle_like(&ctx, &list, &tracks, &options, index);
-        });
-    }
 
     // Labels reflect the track the menu was opened on.
     let sync: Rc<dyn Fn()> = {
         let target = target.clone();
-        let tracks = tracks.clone();
+        let track_at = track_at.clone();
         let like = like.clone();
         Rc::new(move || {
             let Some(index) = *target.borrow() else {
                 return;
             };
-            let tracks = tracks.borrow();
-            let Some(track) = tracks.get(index) else {
+            let Some(track) = track_at(index) else {
                 return;
             };
             like.set_label(if track.is_favorite() {
@@ -790,227 +1129,96 @@ pub fn build_track_list(
         })
     };
 
-    // ----- rows -----
+    let list = gtk4::ListView::new(None::<gtk4::SelectionModel>, None::<gtk4::ListItemFactory>);
+    list.add_css_class("jg-list");
+    list.add_css_class("jg-track-list");
+
+    let anchor: gtk4::Widget = ctx
+        .nav
+        .host_widget()
+        .map(|host| host.upcast())
+        .unwrap_or_else(|| list.clone().upcast());
+
+    let context = Rc::new(ListContext {
+        ctx: ctx.clone(),
+        options: options.clone(),
+        model: model.clone(),
+        target: target.clone(),
+        menu: menu_weak.clone(),
+        menu_box: menu_box.clone(),
+        sync: sync.clone(),
+        anchor: anchor.clone(),
+    });
+
+    // ----- recycled rows -----
+    let factory = SignalListItemFactory::new();
     {
-        let initial = tracks.borrow().clone();
-        for (position, track) in initial.iter().enumerate() {
-            let marker = GtkBox::new(Orientation::Vertical, 0);
-            marker.add_css_class("jg-row-marker");
-            marker.set_size_request(3, 16);
-            marker.set_valign(Align::Center);
-
-            let body = GtkBox::new(Orientation::Horizontal, 8);
-            body.add_css_class("jg-row-box");
-
-            let index_text = track
-                .index_number
-                .unwrap_or((position + 1) as i32)
-                .to_string();
-            let index = Label::builder().label(&index_text).xalign(0.0).build();
-            index.add_css_class("jg-row-index");
-
-            let title_label = Label::builder()
-                .label(&track.name)
-                .xalign(0.0)
-                .hexpand(true)
-                .ellipsize(gtk4::pango::EllipsizeMode::End)
-                .build();
-            title_label.add_css_class("jg-row-title");
-
-            let mut secondary_parts: Vec<String> = Vec::new();
-            if options.show_artist {
-                secondary_parts.push(track.artist_name());
-            }
-            if options.show_album {
-                secondary_parts.push(track.album_name());
-            }
-            let secondary = if secondary_parts.is_empty() {
-                String::new()
-            } else {
-                secondary_parts.join("  ·  ")
+        let context = context.clone();
+        factory.connect_setup(move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk4::ListItem>() else {
+                return;
             };
-
-            let text = GtkBox::new(Orientation::Vertical, 0);
-            text.set_hexpand(true);
-            text.set_valign(Align::Center);
-            text.append(&title_label);
-            if !secondary.is_empty() {
-                let sub = Label::builder()
-                    .label(&secondary)
-                    .xalign(0.0)
-                    .ellipsize(gtk4::pango::EllipsizeMode::End)
-                    .build();
-                sub.add_css_class("jg-row-sub");
-                text.append(&sub);
-            }
-
-            body.append(&marker);
-            body.append(&index);
-            if options.thumbnails {
-                let picture = art_picture(
-                    &ctx.art,
-                    &ctx.client,
-                    track.album_id.as_deref(),
-                    42,
-                    "jg-row-cover",
-                );
-                picture.set_valign(Align::Center);
-                body.append(&picture);
-            }
-            body.append(&text);
-
-            // Quick like toggle next to the duration: filled when the track
-            // is liked, translucent when not.
-            let like_mark = Button::new();
-            like_mark.add_css_class("jg-row-like");
-            like_mark.set_valign(Align::Center);
-            like_mark.set_tooltip_text(Some(if track.is_favorite() {
-                "Unlike"
-            } else {
-                "Like"
-            }));
-            let like_glyph = Label::new(Some("♥"));
-            like_glyph.add_css_class("jg-row-like-glyph");
-            like_mark.set_child(Some(&like_glyph));
-            if track.is_favorite() {
-                like_mark.add_css_class("liked");
-            }
-            body.append(&like_mark);
-
-            if let Some(seconds) = track.duration_secs() {
-                let duration = Label::builder()
-                    .label(format_time(seconds))
-                    .xalign(1.0)
-                    .width_chars(5)
-                    .build();
-                duration.add_css_class("jg-row-duration");
-                duration.set_valign(Align::Center);
-                body.append(&duration);
-            }
-
-            let options_button = track_menu_button();
-            body.append(&options_button);
-
-            let remove_button = if let Some(on_remove) = options.on_remove.clone() {
-                let remove = Button::with_label("×");
-                remove.add_css_class("jg-queue-remove");
-                remove.set_tooltip_text(Some("Remove from the playlist"));
-                body.append(&remove);
-                Some((remove, on_remove))
-            } else {
-                None
-            };
-
-            let row = ListBoxRow::new();
-            row.add_css_class("jg-row");
-            row.set_widget_name(&track.id);
-            row.set_child(Some(&body));
-
-            if let Some((remove, on_remove)) = remove_button {
-                let row = row.downgrade();
-                let list = list.clone();
-                let track = track.clone();
-                remove.connect_clicked(move |_| {
-                    if let Some(row) = row.upgrade() {
-                        if row.parent().is_some() {
-                            list.remove(&row);
-                        }
-                    }
-                    on_remove(track.clone());
-                });
-            }
-
-            {
-                let row = row.downgrade();
-                let ctx = ctx.clone();
-                let list = list.clone();
-                let tracks = tracks.clone();
-                let options = options.clone();
-                like_mark.connect_clicked(move |_| {
-                    if let Some(row) = row.upgrade() {
-                        let index = row.index();
-                        if index >= 0 {
-                            toggle_like(&ctx, &list, &tracks, &options, index as usize);
-                        }
-                    }
-                });
-            }
-
-            {
-                let row = row.downgrade();
-                let menu_weak = menu_weak.clone();
-                let menu_box = menu_box.clone();
-                let target = target.clone();
-                let anchor = anchor.clone();
-                let sync = sync.clone();
-                options_button.connect_clicked(move |button| {
-                    let Some(row) = row.upgrade() else {
-                        return;
-                    };
-                    let index = row.index();
-                    if index < 0 {
-                        return;
-                    }
-                    *target.borrow_mut() = Some(index as usize);
-                    sync();
-                    if let (Some(menu), Some(bounds)) =
-                        (menu_weak.upgrade(), button.compute_bounds(&anchor))
-                    {
-                        menu.open(
-                            &anchor,
-                            f64::from(bounds.x()),
-                            f64::from(bounds.y()) + f64::from(bounds.height()),
-                            &menu_box,
-                        );
-                    }
-                });
-            }
-
-            list.append(&row);
-        }
+            item.set_child(Some(&TrackRow::new(&context)));
+        });
     }
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk4::ListItem>() else {
+            return;
+        };
+        let (Some(track_item), Some(row)) = (
+            item.item().and_downcast::<TrackItem>(),
+            item.child().and_downcast::<TrackRow>(),
+        ) else {
+            return;
+        };
+        row.bind(&track_item, item.position() as usize);
+    });
+    factory.connect_unbind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk4::ListItem>() else {
+            return;
+        };
+        if let Some(row) = item.child().and_downcast::<TrackRow>() {
+            row.unbind();
+        }
+    });
+    // Single selection (like the old ListBox): single-click activation needs
+    // a selected item to activate, and the row shows the :selected state.
+    let selection = gtk4::SingleSelection::new(Some(model.clone()));
+    selection.set_autoselect(false);
+    selection.set_can_unselect(true);
+    selection.set_selected(gtk4::INVALID_LIST_POSITION);
+    list.set_model(Some(&selection));
+    list.set_factory(Some(&factory));
 
     // Row activation starts playback of the whole list from that position.
     {
-        let tracks = tracks.clone();
+        let model = model.clone();
         let options = options.clone();
         let controller = ctx.controller.clone();
-        list.connect_row_activated(move |_list, row| {
-            let index = row.index() as usize;
-            let tracks = tracks.borrow();
-            if index < tracks.len() {
-                options.source.play(&controller, &tracks, index);
+        list.connect_activate(move |_, position| {
+            let tracks: Vec<Track> = (0..model.n_items())
+                .filter_map(|index| model.item(index).and_downcast::<TrackItem>())
+                .map(|item| item.track())
+                .collect();
+            if (position as usize) < tracks.len() {
+                options.source.play(&controller, &tracks, position as usize);
             }
         });
     }
 
-    // Right-click opens the same menu at the pointer.
     {
-        let menu_weak = menu_weak.clone();
-        let menu_box = menu_box.clone();
+        let ctx_like = ctx.clone();
         let target = target.clone();
-        let sync = sync.clone();
-        let list_for_click = list.clone();
-        let anchor = anchor.clone();
-        let gesture = GestureClick::new();
-        gesture.set_button(3);
-        gesture.connect_pressed(move |_, _, x, y| {
-            let Some(row) = list_for_click.row_at_y(y as i32) else {
+        let close_menu = close_menu.clone();
+        let context = context.clone();
+        like.connect_clicked(move |_| {
+            close_menu();
+            let Some(index) = *target.borrow() else {
                 return;
             };
-            // The gesture reports coordinates inside the list; the menu is
-            // anchored to the host, so translate across the hierarchy.
-            let (px, py) = list_for_click
-                .compute_bounds(&anchor)
-                .map(|bounds| (f64::from(bounds.x()) + x, f64::from(bounds.y()) + y))
-                .unwrap_or((x, y));
-            *target.borrow_mut() = Some(row.index() as usize);
-            sync();
-            if let Some(menu) = menu_weak.upgrade() {
-                menu.open(&anchor, px, py, &menu_box);
-            }
+            let _ = &ctx_like;
+            toggle_like(&context, index);
         });
-        list.add_controller(gesture);
     }
 
     // A torn-down list must not leave its menu in the overlay.
@@ -1024,35 +1232,47 @@ pub fn build_track_list(
         });
     }
 
-    // Keep the little hearts in sync with likes toggled anywhere (the
-    // transport bar, another list).
+    // Hearts follow likes toggled anywhere (the transport bar, another list).
     {
         let list_weak = list.downgrade();
+        let model = model.clone();
         let id = ctx.liked.subscribe(move |track_id, liked| {
-            if let Some(list) = list_weak.upgrade() {
-                if let Some(row) = row_for_track(&list, track_id) {
-                    set_row_liked(&row, liked);
+            if list_weak.upgrade().is_none() {
+                return;
+            }
+            let mut changed = Vec::new();
+            for index in 0..model.n_items() {
+                let Some(item) = model.item(index).and_downcast::<TrackItem>() else {
+                    continue;
+                };
+                if item.track().id == track_id {
+                    item.set_favorite(liked);
+                    changed.push(index);
                 }
+            }
+            for index in changed {
+                model.items_changed(index, 1, 1);
             }
         });
         let liked = ctx.liked.clone();
         list.connect_destroy(move |_| liked.unsubscribe(id));
     }
 
-    // Now-playing highlight.
-    let weak_list = list.downgrade();
-    ctx.bus.subscribe(move |snapshot| {
-        if let Some(list) = weak_list.upgrade() {
-            mark_now_playing(
-                &list,
-                snapshot
-                    .current_item()
-                    .map(|item| item.track.track_id.as_str()),
-            );
-        }
-    });
-    mark_now_playing(
-        &list,
+    // Now-playing highlight, kept on the items so recycled rows repaint it.
+    {
+        let model_weak = model.downgrade();
+        ctx.bus.subscribe(move |snapshot| {
+            let Some(model) = model_weak.upgrade() else {
+                return;
+            };
+            let current = snapshot
+                .current_item()
+                .map(|item| item.track.track_id.clone());
+            sync_now_playing(&model, current.as_deref());
+        });
+    }
+    sync_now_playing(
+        &model,
         ctx.controller
             .snapshot()
             .current_item()
@@ -1060,6 +1280,23 @@ pub fn build_track_list(
     );
 
     list
+}
+
+/// Marks the current track's item and repaints only the rows that changed.
+fn sync_now_playing(model: &gio::ListStore, current: Option<&str>) {
+    let mut changed = Vec::new();
+    for index in 0..model.n_items() {
+        let Some(item) = model.item(index).and_downcast::<TrackItem>() else {
+            continue;
+        };
+        let now = current == Some(item.track().id.as_str());
+        if item.set_now_playing(now) {
+            changed.push(index);
+        }
+    }
+    for index in changed {
+        model.items_changed(index, 1, 1);
+    }
 }
 
 fn menu_item(label: &str) -> Button {

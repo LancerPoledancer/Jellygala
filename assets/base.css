@@ -208,7 +208,7 @@ button.jg-window-control-close:active {
   background: transparent;
 }
 
-.jg-list > row.jg-row {
+.jg-list .jg-row {
   padding: 0;
   margin: 1px 2px;
   border-radius: var(--jg-row-radius);
@@ -216,20 +216,25 @@ button.jg-window-control-close:active {
   transition: background-color 140ms ease-out;
 }
 
-.jg-list > row.jg-row:hover {
+.jg-list .jg-row:hover {
   background-color: var(--jg-accent-wash);
 }
 
-.jg-list > row.jg-row:selected {
+.jg-list .jg-row:selected,
+/* The selection state sits on the ListView's row wrapper, not the row box. */
+.jg-track-list row:selected {
   background-color: var(--jg-accent-wash);
 }
 
-.jg-list > row.jg-row.jg-now-playing {
+.jg-list .jg-row.jg-now-playing {
   background-color: var(--jg-accent-wash);
 }
 
 .jg-row-box {
   padding: 6px 8px 6px 6px;
+  /* The virtualized list sizes rows from their measure; without a floor the
+   * 42px cover can shrink below its request and rows overlap. */
+  min-height: 42px;
 }
 
 .jg-row-title {

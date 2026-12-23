@@ -215,6 +215,10 @@ pub struct PlaybackController {
     playing_cached: Cell<bool>,
     /// Position to restore after switching to the cached file.
     pending_resume: Cell<Option<u64>>,
+    /// Position shown while the record is scratched: the UI follows the
+    /// platter without seeking the pipeline, which is seeked once when the
+    /// scratch settles.
+    scrub_position: Cell<Option<u64>>,
     /// Last position seen while waiting to restore: the seek is only issued
     /// once the new stream is demonstrably advancing.
     resume_watch: Cell<Option<u64>>,
@@ -280,6 +284,7 @@ impl PlaybackController {
             cache_generation: Cell::new(0),
             playing_cached: Cell::new(false),
             pending_resume: Cell::new(None),
+            scrub_position: Cell::new(None),
             resume_watch: Cell::new(None),
             download_progress: RefCell::new(None),
             scrobble: Cell::new(true),
@@ -933,6 +938,9 @@ impl PlaybackController {
     }
 
     pub fn position_secs(&self) -> Option<u64> {
+        if let Some(scrub) = self.scrub_position.get() {
+            return Some(scrub);
+        }
         self.prepare_position();
         self.player.position_secs()
     }
@@ -940,8 +948,18 @@ impl PlaybackController {
     /// Playback position in Jellyfin ticks (100 ns units), for smooth progress
     /// display.
     pub fn position_ticks(&self) -> Option<u64> {
+        if let Some(scrub) = self.scrub_position.get() {
+            return Some(scrub.saturating_mul(10_000_000));
+        }
         self.prepare_position();
         self.player.position_ticks()
+    }
+
+    /// Overrides the reported position while the record is scratched, so the
+    /// transport and lyrics follow the platter instantly. The pipeline is not
+    /// touched until the scratch settles and issues one seek.
+    pub fn set_scrub_position(&self, seconds: Option<u64>) {
+        self.scrub_position.set(seconds);
     }
 
     /// Restores a pending position and re-applies the chosen speed before the

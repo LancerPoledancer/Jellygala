@@ -335,16 +335,26 @@ impl Player {
     }
 
     pub fn position_secs(&self) -> Option<u64> {
-        self.pipeline
-            .query_position::<gst::ClockTime>()
-            .map(|time| time.seconds())
+        self.position_clock().map(|time| time.seconds())
     }
 
     /// Playback position in Jellyfin ticks (100 ns units).
     pub fn position_ticks(&self) -> Option<u64> {
-        self.pipeline
-            .query_position::<gst::ClockTime>()
-            .map(|time| time.nseconds() / 100)
+        self.position_clock().map(|time| time.nseconds() / 100)
+    }
+
+    /// The position, preferring a just-requested seek target: right after a
+    /// flushing seek the pipeline still reports its old (or zero) position
+    /// until the new segment prerolls, which makes the UI look stuck after a
+    /// scratch.
+    fn position_clock(&self) -> Option<gst::ClockTime> {
+        let position = self.pipeline.query_position::<gst::ClockTime>();
+        if let Some(target) = self.seek_target.get() {
+            if position.map_or(true, |position| position <= target) {
+                return Some(target);
+            }
+        }
+        position
     }
 
     pub fn duration_secs(&self) -> Option<u64> {

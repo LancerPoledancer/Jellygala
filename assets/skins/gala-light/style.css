@@ -88,13 +88,13 @@ headerbar.jg-header {
   background-color: rgba(201, 164, 92, 0.28);
 }
 
-.jg-list > row.jg-row {
+.jg-list .jg-row {
   border-radius: 2px;
   margin: 0 2px;
   border-bottom: 1px solid rgba(33, 55, 57, 0.55);
 }
 
-.jg-list > row.jg-row:last-child {
+.jg-list .jg-row:last-child {
   border-bottom: none;
 }
 
@@ -753,7 +753,7 @@ headerbar.jg-header {
   background-color: rgba(125, 95, 40, 0.28);
 }
 
-.jg-list > row.jg-row {
+.jg-list .jg-row {
   border-bottom-color: rgba(195, 180, 145, 0.55);
 }
 

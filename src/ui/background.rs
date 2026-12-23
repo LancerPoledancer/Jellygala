@@ -20,6 +20,7 @@ pub struct Background {
     pub widget: gtk4::DrawingArea,
     style: Rc<RefCell<BackgroundStyle>>,
     phase: Rc<Cell<f64>>,
+    generation: Rc<Cell<u64>>,
 }
 
 impl Background {
@@ -55,17 +56,50 @@ impl Background {
         }));
         let grain: Rc<RefCell<Option<cairo::ImageSurface>>> = Rc::new(RefCell::new(None));
         let phase = Rc::new(Cell::new(0.0));
+        // Static backgrounds are painted once per size/style into a surface
+        // and blitted afterwards; only the liquid renderer redraws live.
+        let cache: Rc<RefCell<Option<((i32, i32, u64), cairo::ImageSurface)>>> =
+            Rc::new(RefCell::new(None));
+        let generation = Rc::new(Cell::new(0u64));
 
         {
             let style = style.clone();
             let grain = grain.clone();
             let phase = phase.clone();
+            let cache = cache.clone();
+            let generation = generation.clone();
             widget.set_draw_func(move |_area, cr, width, height| {
                 let style = *style.borrow();
                 if width <= 0 || height <= 0 {
                     return;
                 }
                 let mut grain = grain.borrow_mut();
+                if style.kind != BackgroundKind::Liquid {
+                    let key = (width, height, generation.get());
+                    let mut cache = cache.borrow_mut();
+                    if cache.as_ref().map(|(cached, _)| *cached) != Some(key) {
+                        let surface =
+                            cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).ok();
+                        if let Some(surface) = surface {
+                            if let Ok(ctx) = cairo::Context::new(&surface) {
+                                draw(
+                                    &ctx,
+                                    f64::from(width),
+                                    f64::from(height),
+                                    &style,
+                                    0.0,
+                                    &mut grain,
+                                );
+                            }
+                            *cache = Some((key, surface));
+                        }
+                    }
+                    if let Some((_, surface)) = cache.as_ref() {
+                        cr.set_source_surface(surface, 0.0, 0.0).ok();
+                        cr.paint().ok();
+                        return;
+                    }
+                }
                 draw(
                     cr,
                     f64::from(width),
@@ -82,7 +116,7 @@ impl Background {
             let widget_for_tick = widget.clone();
             let phase = phase.clone();
             let style = style.clone();
-            glib::timeout_add_local(Duration::from_millis(50), move || {
+            glib::timeout_add_local(Duration::from_millis(100), move || {
                 if style.borrow().kind != BackgroundKind::Liquid {
                     return glib::ControlFlow::Continue;
                 }
@@ -90,7 +124,7 @@ impl Background {
                     .map(|settings| settings.is_gtk_enable_animations())
                     .unwrap_or(true);
                 if animations {
-                    phase.set((phase.get() + 0.006) % (std::f64::consts::TAU * 100.0));
+                    phase.set((phase.get() + 0.012) % (std::f64::consts::TAU * 100.0));
                     widget_for_tick.queue_draw();
                 }
                 glib::ControlFlow::Continue
@@ -101,6 +135,7 @@ impl Background {
             widget,
             style,
             phase,
+            generation,
         }
     }
 
@@ -110,6 +145,7 @@ impl Background {
         if changed_kind {
             self.phase.set(0.0);
         }
+        self.generation.set(self.generation.get() + 1);
         self.widget.queue_draw();
     }
 }

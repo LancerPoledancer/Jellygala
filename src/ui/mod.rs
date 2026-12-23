@@ -13,6 +13,7 @@ pub mod nav;
 pub mod offline;
 pub mod playback;
 pub mod queue;
+pub mod record_label;
 pub mod requests;
 pub mod settings;
 pub mod sidebar;
