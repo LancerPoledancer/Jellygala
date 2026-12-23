@@ -16,6 +16,36 @@ pub struct UserData {
     pub likes: Option<bool>,
 }
 
+/// Server-side ordering for item queries (`SortBy`/`SortOrder`).
+#[derive(Clone, Debug)]
+pub struct Sort {
+    pub by: String,
+    pub order: String,
+}
+
+impl Sort {
+    pub fn new(by: &str, ascending: bool) -> Self {
+        Self {
+            by: by.to_string(),
+            order: if ascending { "Ascending" } else { "Descending" }.to_string(),
+        }
+    }
+
+    /// The `SortBy`/`SortOrder` query pair.
+    pub fn params(&self) -> [(&'static str, String); 2] {
+        [
+            ("SortBy", self.by.clone()),
+            ("SortOrder", self.order.clone()),
+        ]
+    }
+}
+
+impl Default for Sort {
+    fn default() -> Self {
+        Self::new("SortName", true)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct Artist {
@@ -150,13 +180,12 @@ struct QueryResult<T> {
 }
 
 /// `GET /Artists`
-pub async fn get_artists(client: &Client) -> Result<Vec<Artist>> {
-    let query = [
+pub async fn get_artists(client: &Client, sort: &Sort) -> Result<Vec<Artist>> {
+    let mut query = vec![
         ("UserId", client.user_id()?.to_string()),
-        ("SortBy", "SortName".to_string()),
-        ("SortOrder", "Ascending".to_string()),
         ("Limit", "2000".to_string()),
     ];
+    query.extend(sort.params());
     let result: QueryResult<Artist> = client.get_json("/Artists", &query).await?;
     Ok(result.items)
 }
@@ -198,45 +227,42 @@ pub async fn get_album(client: &Client, album_id: &str) -> Result<Album> {
 }
 
 /// `GET /Items` for every music album in the archive.
-pub async fn get_all_albums(client: &Client) -> Result<Vec<Album>> {
-    let query = [
+pub async fn get_all_albums(client: &Client, sort: &Sort) -> Result<Vec<Album>> {
+    let mut query = vec![
         ("UserId", client.user_id()?.to_string()),
         ("IncludeItemTypes", "MusicAlbum".to_string()),
         ("Recursive", "true".to_string()),
-        ("SortBy", "SortName".to_string()),
-        ("SortOrder", "Ascending".to_string()),
         ("Limit", "2000".to_string()),
     ];
+    query.extend(sort.params());
     let result: QueryResult<Album> = client.get_json("/Items", &query).await?;
     Ok(result.items)
 }
 
 /// Albums the user has marked as favorites in Jellyfin.
-pub async fn get_favorite_albums(client: &Client) -> Result<Vec<Album>> {
-    let query = [
+pub async fn get_favorite_albums(client: &Client, sort: &Sort) -> Result<Vec<Album>> {
+    let mut query = vec![
         ("UserId", client.user_id()?.to_string()),
         ("IncludeItemTypes", "MusicAlbum".to_string()),
         ("Filters", "IsFavorite".to_string()),
         ("Recursive", "true".to_string()),
-        ("SortBy", "SortName".to_string()),
-        ("SortOrder", "Ascending".to_string()),
         ("Limit", "2000".to_string()),
     ];
+    query.extend(sort.params());
     let result: QueryResult<Album> = client.get_json("/Items", &query).await?;
     Ok(result.items)
 }
 
 /// Tracks the user has marked as favorites in Jellyfin, ordered by name.
-pub async fn get_favorite_tracks(client: &Client) -> Result<Vec<Track>> {
-    let query = [
+pub async fn get_favorite_tracks(client: &Client, sort: &Sort) -> Result<Vec<Track>> {
+    let mut query = vec![
         ("UserId", client.user_id()?.to_string()),
         ("IncludeItemTypes", "Audio".to_string()),
         ("Filters", "IsFavorite".to_string()),
         ("Recursive", "true".to_string()),
-        ("SortBy", "SortName".to_string()),
-        ("SortOrder", "Ascending".to_string()),
         ("Limit", "2000".to_string()),
     ];
+    query.extend(sort.params());
     let result: QueryResult<Track> = client.get_json("/Items", &query).await?;
     Ok(result.items)
 }

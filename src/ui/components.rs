@@ -369,9 +369,8 @@ fn toggle_like(
                             tracks.remove(index);
                         }
                     }
-                    let len = tracks.borrow().len();
-                    if let Some(callback) = &options.on_tracks_changed {
-                        callback(len);
+                    if let Some(callback) = &options.on_track_removed {
+                        callback(index);
                     }
                 }
             }
@@ -449,7 +448,8 @@ pub struct TrackListOptions {
     /// keep working without a connection (the downloads page).
     pub offline: bool,
     pub source: PlaybackSource,
-    pub on_tracks_changed: Option<Rc<dyn Fn(usize)>>,
+    /// Called with the row index after a track was unliked and removed.
+    pub on_track_removed: Option<Rc<dyn Fn(usize)>>,
     /// When set, every row gets a remove button that drops the row and hands
     /// the track to this callback (for example, to remove it server-side).
     pub on_remove: Option<Rc<dyn Fn(Track)>>,
@@ -464,7 +464,7 @@ impl TrackListOptions {
             remove_on_unfavorite: false,
             offline: false,
             source: PlaybackSource::Mixed,
-            on_tracks_changed: None,
+            on_track_removed: None,
             on_remove: None,
         }
     }
@@ -477,7 +477,7 @@ impl TrackListOptions {
             remove_on_unfavorite: false,
             offline: false,
             source: PlaybackSource::Album(context),
-            on_tracks_changed: None,
+            on_track_removed: None,
             on_remove: None,
         }
     }

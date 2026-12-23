@@ -10,8 +10,13 @@ use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, Label, Orientation, PolicyType, ScrolledWindow};
 
 use crate::downloads::DownloadEntry;
+use crate::jellyfin::api::Track;
 use crate::ui::components::{self, build_track_list, clear_box, TrackListOptions};
 use crate::ui::nav::UiContext;
+use crate::ui::sorting::{self, SortChoice, SortKey};
+
+const PAGE: &str = "downloads";
+const DEFAULT: SortChoice = SortChoice::new("album", true);
 
 fn message_label(text: &str) -> Label {
     let label = Label::builder().label(text).xalign(0.0).wrap(true).build();
@@ -53,15 +58,97 @@ pub fn build(ctx: &UiContext) -> ScrolledWindow {
     content.append(&body);
 
     scroll.set_child(Some(&content));
-    render(ctx, &body, &header.subtitle, &header.actions);
+
+    let play = Button::with_label("Play all");
+    play.add_css_class("jg-btn");
+    play.add_css_class("jg-btn-primary");
+    {
+        let ctx = ctx.clone();
+        play.connect_clicked(move |_| {
+            let tracks: Vec<Track> = ctx
+                .downloads
+                .entries()
+                .iter()
+                .map(DownloadEntry::as_track)
+                .collect();
+            ctx.controller.play_tracks(&tracks, 0);
+        });
+    }
+    let folder = Button::with_label("Open folder");
+    folder.add_css_class("jg-btn");
+    {
+        let downloads = ctx.downloads.clone();
+        folder.connect_clicked(move |_| downloads.open_folder());
+    }
+    header.actions.append(&play);
+    header.actions.append(&folder);
+
+    let render: Rc<dyn Fn()> = {
+        let ctx = ctx.clone();
+        let body = body.clone();
+        let subtitle = header.subtitle.clone();
+        Rc::new(move || render_body(&ctx, &body, &subtitle))
+    };
+    header.actions.append(&sorting::sort_control(
+        &[
+            SortKey {
+                id: "album",
+                label: "Album",
+            },
+            SortKey {
+                id: "title",
+                label: "Title",
+            },
+            SortKey {
+                id: "artist",
+                label: "Artist",
+            },
+            SortKey {
+                id: "date",
+                label: "Date downloaded",
+            },
+            SortKey {
+                id: "size",
+                label: "Size",
+            },
+        ],
+        ctx.nav.sort_choice(PAGE, DEFAULT),
+        {
+            let nav = ctx.nav.clone();
+            let render = render.clone();
+            move |choice| {
+                nav.set_sort_choice(PAGE, choice);
+                render();
+            }
+        },
+    ));
+
+    render();
     scroll
 }
 
-fn render(ctx: &UiContext, body: &GtkBox, subtitle: &Label, actions: &GtkBox) {
-    clear_box(body);
-    clear_box(actions);
+fn compare_entries(
+    a: &DownloadEntry,
+    b: &DownloadEntry,
+    choice: &SortChoice,
+) -> std::cmp::Ordering {
+    choice.apply(match choice.key {
+        "title" => sorting::text_order(&a.title, &b.title),
+        "artist" => sorting::text_order(&a.artist, &b.artist),
+        "date" => a.downloaded_at.cmp(&b.downloaded_at),
+        "size" => a.bytes.cmp(&b.bytes),
+        _ => sorting::text_order(&a.album, &b.album)
+            .then(a.number.unwrap_or(0).cmp(&b.number.unwrap_or(0)))
+            .then(sorting::text_order(&a.title, &b.title)),
+    })
+}
 
-    let entries = ctx.downloads.entries();
+fn render_body(ctx: &UiContext, body: &GtkBox, subtitle: &Label) {
+    clear_box(body);
+
+    let choice = ctx.nav.sort_choice(PAGE, DEFAULT);
+    let mut entries = ctx.downloads.entries();
+    entries.sort_by(|a, b| compare_entries(a, b, &choice));
     let (bytes, _) = ctx.downloads.usage();
     if entries.is_empty() {
         subtitle.set_label("Nothing downloaded yet");
@@ -77,25 +164,35 @@ fn render(ctx: &UiContext, body: &GtkBox, subtitle: &Label, actions: &GtkBox) {
         format_size(bytes)
     ));
 
-    let all_tracks: Vec<crate::jellyfin::api::Track> =
-        entries.iter().map(DownloadEntry::as_track).collect();
-    let play = Button::with_label("Play all");
-    play.add_css_class("jg-btn");
-    play.add_css_class("jg-btn-primary");
-    {
-        let controller = ctx.controller.clone();
-        play.connect_clicked(move |_| controller.play_tracks(&all_tracks, 0));
-    }
-    let folder = Button::with_label("Open folder");
-    folder.add_css_class("jg-btn");
-    {
+    let on_remove: Rc<dyn Fn(Track)> = {
         let downloads = ctx.downloads.clone();
-        folder.connect_clicked(move |_| downloads.open_folder());
-    }
-    actions.append(&play);
-    actions.append(&folder);
+        let subtitle = subtitle.downgrade();
+        Rc::new(move |track: Track| {
+            downloads.remove(&track.id);
+            if let Some(subtitle) = subtitle.upgrade() {
+                let (bytes, _) = downloads.usage();
+                let count = downloads.entries().len();
+                subtitle.set_label(&format!(
+                    "{count} track{} · {}",
+                    if count == 1 { "" } else { "s" },
+                    format_size(bytes)
+                ));
+            }
+        })
+    };
 
-    // `entries` is sorted by album, so equal albums are adjacent.
+    // Album order keeps the by-album grouping; the other keys show one flat,
+    // fully ordered list instead of fragmenting the groups.
+    if choice.key != "album" {
+        let tracks: Vec<Track> = entries.iter().map(DownloadEntry::as_track).collect();
+        let options = TrackListOptions {
+            on_remove: Some(on_remove),
+            ..TrackListOptions::offline()
+        };
+        body.append(&build_track_list(ctx, tracks, options));
+        return;
+    }
+
     let mut groups: Vec<(String, Vec<DownloadEntry>)> = Vec::new();
     for entry in entries {
         let key = entry
@@ -144,23 +241,9 @@ fn render(ctx: &UiContext, body: &GtkBox, subtitle: &Label, actions: &GtkBox) {
         header.append(&sub);
         body.append(&header);
 
-        let tracks: Vec<crate::jellyfin::api::Track> =
-            items.iter().map(DownloadEntry::as_track).collect();
-        let downloads = ctx.downloads.clone();
-        let subtitle = subtitle.downgrade();
+        let tracks: Vec<Track> = items.iter().map(DownloadEntry::as_track).collect();
         let options = TrackListOptions {
-            on_remove: Some(Rc::new(move |track| {
-                downloads.remove(&track.id);
-                if let Some(subtitle) = subtitle.upgrade() {
-                    let (bytes, _) = downloads.usage();
-                    let count = downloads.entries().len();
-                    subtitle.set_label(&format!(
-                        "{count} track{} · {}",
-                        if count == 1 { "" } else { "s" },
-                        format_size(bytes)
-                    ));
-                }
-            })),
+            on_remove: Some(on_remove.clone()),
             ..TrackListOptions::offline()
         };
         body.append(&build_track_list(ctx, tracks, options));

@@ -1,6 +1,6 @@
 //! Library and detail pages rendered inside the main content host.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ use crate::ui::components::{
     TrackListOptions,
 };
 use crate::ui::nav::{AlbumRef, PlaylistRef, Route, UiContext};
+use crate::ui::sorting::{self, SortChoice, SortKey};
 use crate::ui::spawn_task;
 
 struct PageShell {
@@ -171,7 +172,45 @@ fn recently_played_page(ctx: &UiContext) -> ScrolledWindow {
 // Liked Songs
 // ---------------------------------------------------------------------------
 
+const TRACK_SORT_KEYS: &[SortKey] = &[
+    SortKey {
+        id: "title",
+        label: "Title",
+    },
+    SortKey {
+        id: "artist",
+        label: "Artist",
+    },
+    SortKey {
+        id: "album",
+        label: "Album",
+    },
+    SortKey {
+        id: "duration",
+        label: "Duration",
+    },
+    SortKey {
+        id: "date",
+        label: "Date added",
+    },
+];
+
+/// Maps a track sort choice onto Jellyfin's `SortBy` keys.
+fn track_sort(choice: SortChoice) -> api::Sort {
+    let by = match choice.key {
+        "artist" => "Artist",
+        "album" => "Album",
+        "duration" => "Runtime",
+        "date" => "DateCreated",
+        _ => "SortName",
+    };
+    api::Sort::new(by, choice.ascending)
+}
+
 fn liked_songs_page(ctx: &UiContext) -> ScrolledWindow {
+    const PAGE: &str = "liked-songs";
+    const DEFAULT: SortChoice = SortChoice::new("title", true);
+
     let PageShell {
         root,
         header: PageHeader {
@@ -181,87 +220,126 @@ fn liked_songs_page(ctx: &UiContext) -> ScrolledWindow {
     } = page_shell(ctx, "Liked Songs", "Songs you've marked as favorites");
     body.append(&message_label("Gathering your liked songs…"));
 
-    let client = ctx.client.clone();
-    let weak_root = root.downgrade();
-    let ctx_done = ctx.clone();
-    spawn_task(
-        async move { api::get_favorite_tracks(&client).await },
-        move |result| {
-            if weak_root.upgrade().is_none() {
-                return;
+    // The loaded songs in display order; rows removed by the list are mirrored
+    // here so a later re-sort cannot bring them back.
+    let items: Rc<RefCell<Vec<Track>>> = Rc::new(RefCell::new(Vec::new()));
+
+    let empty = message_label("No liked songs yet.");
+    empty.set_visible(false);
+
+    let options = TrackListOptions {
+        remove_on_unfavorite: true,
+        on_track_removed: Some(Rc::new({
+            let items = items.clone();
+            let subtitle = subtitle.downgrade();
+            let empty = empty.downgrade();
+            move |index| {
+                let mut items = items.borrow_mut();
+                if index < items.len() {
+                    items.remove(index);
+                }
+                let len = items.len();
+                drop(items);
+                if let Some(subtitle) = subtitle.upgrade() {
+                    subtitle.set_label(&format!("{len} song{}", if len == 1 { "" } else { "s" }));
+                }
+                if let Some(empty) = empty.upgrade() {
+                    empty.set_visible(len == 0);
+                }
             }
-            match result {
-                Ok(tracks) => {
-                    clear_box(&body);
-                    if tracks.is_empty() {
-                        subtitle.set_label("No liked songs yet");
-                        body.append(&message_label(
-                            "No liked songs yet. Tap a heart on any track to add one.",
-                        ));
-                        return;
-                    }
-                    let total = tracks.len();
-                    subtitle.set_label(&format!("{total} songs"));
-                    let tracks = Rc::new(tracks);
+        })),
+        ..TrackListOptions::mixed()
+    };
 
-                    let play = Button::with_label("Play all");
-                    play.add_css_class("jg-btn");
-                    play.add_css_class("jg-btn-primary");
-                    {
-                        let controller = ctx_done.controller.clone();
-                        let tracks = tracks.clone();
-                        play.connect_clicked(move |_| {
-                            controller.play_tracks(tracks.as_slice(), 0);
-                        });
-                    }
-                    let queue = Button::with_label("Add to queue");
-                    queue.add_css_class("jg-btn");
-                    {
-                        let controller = ctx_done.controller.clone();
-                        let tracks = tracks.clone();
-                        queue.connect_clicked(move |_| {
-                            controller.add_tracks_to_queue(tracks.as_slice());
-                        });
-                    }
-                    actions.append(&play);
-                    actions.append(&queue);
+    let render: Rc<dyn Fn()> = {
+        let body = body.clone();
+        let subtitle = subtitle.clone();
+        let empty = empty.clone();
+        let items = items.clone();
+        let options = options.clone();
+        let ctx = ctx.clone();
+        Rc::new(move || {
+            let tracks = items.borrow().clone();
+            clear_box(&body);
+            subtitle.set_label(&format!(
+                "{} song{}",
+                tracks.len(),
+                if tracks.len() == 1 { "" } else { "s" }
+            ));
+            if !tracks.is_empty() {
+                body.append(&build_track_list(&ctx, tracks, options.clone()));
+            }
+            body.append(&empty);
+            empty.set_visible(items.borrow().is_empty());
+        })
+    };
 
-                    let empty = message_label("No liked songs yet.");
-                    empty.set_visible(false);
-                    let subtitle_weak = subtitle.downgrade();
-                    let empty_weak = empty.downgrade();
-                    let options = TrackListOptions {
-                        remove_on_unfavorite: true,
-                        on_tracks_changed: Some(Rc::new(move |len| {
-                            if let Some(subtitle) = subtitle_weak.upgrade() {
-                                subtitle.set_label(&format!(
-                                    "{len} song{}",
-                                    if len == 1 { "" } else { "s" }
-                                ));
-                            }
-                            if let Some(empty) = empty_weak.upgrade() {
-                                empty.set_visible(len == 0);
-                            }
-                        })),
-                        ..TrackListOptions::mixed()
-                    };
-                    let list = build_track_list(&ctx_done, (*tracks).clone(), options);
-                    body.append(&list);
-                    body.append(&empty);
-                }
-                Err(err) => {
-                    if err.downcast_ref::<Unauthorized>().is_some() {
-                        (ctx_done.on_logout)();
-                        return;
+    let play = Button::with_label("Play all");
+    play.add_css_class("jg-btn");
+    play.add_css_class("jg-btn-primary");
+    {
+        let controller = ctx.controller.clone();
+        let items = items.clone();
+        play.connect_clicked(move |_| {
+            controller.play_tracks(&items.borrow(), 0);
+        });
+    }
+    let queue = Button::with_label("Add to queue");
+    queue.add_css_class("jg-btn");
+    {
+        let controller = ctx.controller.clone();
+        let items = items.clone();
+        queue.connect_clicked(move |_| {
+            controller.add_tracks_to_queue(&items.borrow());
+        });
+    }
+    actions.append(&play);
+    actions.append(&queue);
+    let load: Rc<dyn Fn()> = {
+        let ctx = ctx.clone();
+        let items = items.clone();
+        let render = render.clone();
+        Rc::new(move || {
+            let sort = track_sort(ctx.nav.sort_choice(PAGE, DEFAULT));
+            let client = ctx.client.clone();
+            let ctx_done = ctx.clone();
+            let items_done = items.clone();
+            let render_done = render.clone();
+            let body_done = body.clone();
+            spawn_task(
+                async move { api::get_favorite_tracks(&client, &sort).await },
+                move |result| match result {
+                    Ok(tracks) => {
+                        *items_done.borrow_mut() = tracks;
+                        render_done();
                     }
-                    clear_box(&body);
-                    body.append(&message_label(&format!(
-                        "Could not load liked songs: {err:#}"
-                    )));
-                }
+                    Err(err) => {
+                        if err.downcast_ref::<Unauthorized>().is_some() {
+                            (ctx_done.on_logout)();
+                            return;
+                        }
+                        clear_box(&body_done);
+                        body_done.append(&message_label(&format!(
+                            "Could not load liked songs: {err:#}"
+                        )));
+                    }
+                },
+            );
+        })
+    };
+    actions.append(&sorting::sort_control(
+        TRACK_SORT_KEYS,
+        ctx.nav.sort_choice(PAGE, DEFAULT),
+        {
+            let nav = ctx.nav.clone();
+            let load = load.clone();
+            move |choice| {
+                nav.set_sort_choice(PAGE, choice);
+                load();
             }
         },
-    );
+    ));
+    load();
     root
 }
 
@@ -270,47 +348,71 @@ fn liked_songs_page(ctx: &UiContext) -> ScrolledWindow {
 // ---------------------------------------------------------------------------
 
 fn liked_albums_page(ctx: &UiContext) -> ScrolledWindow {
+    const PAGE: &str = "liked-albums";
+    const DEFAULT: SortChoice = SortChoice::new("title", true);
     let PageShell {
         root,
-        header: PageHeader { subtitle, .. },
+        header: PageHeader {
+            actions, subtitle, ..
+        },
         body,
     } = page_shell(ctx, "Liked Albums", "Albums you've marked as favorites");
     body.append(&message_label("Gathering your liked albums…"));
 
-    let client = ctx.client.clone();
-    let weak_root = root.downgrade();
-    let ctx_done = ctx.clone();
-    spawn_task(
-        async move { api::get_favorite_albums(&client).await },
-        move |result| {
-            if weak_root.upgrade().is_none() {
-                return;
-            }
-            match result {
-                Ok(albums) => {
+    let load: Rc<dyn Fn()> = {
+        let ctx = ctx.clone();
+        let body = body.clone();
+        let subtitle = subtitle.clone();
+        Rc::new(move || {
+            let sort = album_sort(ctx.nav.sort_choice(PAGE, DEFAULT));
+            clear_box(&body);
+            body.append(&message_label("Gathering your liked albums…"));
+            let client = ctx.client.clone();
+            let ctx_done = ctx.clone();
+            let body = body.clone();
+            let subtitle = subtitle.clone();
+            spawn_task(
+                async move { api::get_favorite_albums(&client, &sort).await },
+                move |result| {
                     clear_box(&body);
-                    subtitle.set_label(&format!("{} albums", albums.len()));
-                    if albums.is_empty() {
-                        body.append(&message_label(
-                            "No liked albums yet. Tap the heart on an album page.",
-                        ));
-                    } else {
-                        body.append(&album_grid(&ctx_done, &albums, 150));
+                    match result {
+                        Ok(albums) => {
+                            subtitle.set_label(&format!("{} albums", albums.len()));
+                            if albums.is_empty() {
+                                body.append(&message_label(
+                                    "No liked albums yet. Tap the heart on an album page.",
+                                ));
+                            } else {
+                                body.append(&album_grid(&ctx_done, &albums, 150));
+                            }
+                        }
+                        Err(err) => {
+                            if err.downcast_ref::<Unauthorized>().is_some() {
+                                (ctx_done.on_logout)();
+                                return;
+                            }
+                            body.append(&message_label(&format!(
+                                "Could not load liked albums: {err:#}"
+                            )));
+                        }
                     }
-                }
-                Err(err) => {
-                    if err.downcast_ref::<Unauthorized>().is_some() {
-                        (ctx_done.on_logout)();
-                        return;
-                    }
-                    clear_box(&body);
-                    body.append(&message_label(&format!(
-                        "Could not load liked albums: {err:#}"
-                    )));
-                }
+                },
+            );
+        })
+    };
+    actions.append(&sorting::sort_control(
+        ALBUM_SORT_KEYS,
+        ctx.nav.sort_choice(PAGE, DEFAULT),
+        {
+            let nav = ctx.nav.clone();
+            let load = load.clone();
+            move |choice| {
+                nav.set_sort_choice(PAGE, choice);
+                load();
             }
         },
-    );
+    ));
+    load();
     root
 }
 
@@ -318,85 +420,181 @@ fn liked_albums_page(ctx: &UiContext) -> ScrolledWindow {
 // Artists / Albums
 // ---------------------------------------------------------------------------
 
+const ARTIST_SORT_KEYS: &[SortKey] = &[
+    SortKey {
+        id: "name",
+        label: "Name",
+    },
+    SortKey {
+        id: "date",
+        label: "Date added",
+    },
+];
+
 fn artists_page(ctx: &UiContext) -> ScrolledWindow {
+    const PAGE: &str = "artists";
+    const DEFAULT: SortChoice = SortChoice::new("name", true);
     let PageShell {
         root,
-        header: PageHeader { subtitle, .. },
+        header: PageHeader {
+            actions, subtitle, ..
+        },
         body,
     } = page_shell(ctx, "Artists", "Every voice in the archive");
     body.append(&message_label("Consulting the archive…"));
 
-    let client = ctx.client.clone();
-    let weak_root = root.downgrade();
-    let ctx_done = ctx.clone();
-    spawn_task(
-        async move { api::get_artists(&client).await },
-        move |result| {
-            if weak_root.upgrade().is_none() {
-                return;
-            }
-            match result {
-                Ok(artists) => {
+    let load: Rc<dyn Fn()> = {
+        let ctx = ctx.clone();
+        let body = body.clone();
+        let subtitle = subtitle.clone();
+        Rc::new(move || {
+            let choice = ctx.nav.sort_choice(PAGE, DEFAULT);
+            let sort = match choice.key {
+                "date" => api::Sort::new("DateCreated", choice.ascending),
+                _ => api::Sort::new("SortName", choice.ascending),
+            };
+            clear_box(&body);
+            body.append(&message_label("Consulting the archive…"));
+            let client = ctx.client.clone();
+            let ctx_done = ctx.clone();
+            let body = body.clone();
+            let subtitle = subtitle.clone();
+            spawn_task(
+                async move { api::get_artists(&client, &sort).await },
+                move |result| {
                     clear_box(&body);
-                    subtitle.set_label(&format!("{} artists", artists.len()));
-                    if artists.is_empty() {
-                        body.append(&message_label("No artists in this archive."));
-                    } else {
-                        body.append(&artist_grid(&ctx_done, &artists));
+                    match result {
+                        Ok(artists) => {
+                            subtitle.set_label(&format!("{} artists", artists.len()));
+                            if artists.is_empty() {
+                                body.append(&message_label("No artists in this archive."));
+                            } else {
+                                body.append(&artist_grid(&ctx_done, &artists));
+                            }
+                        }
+                        Err(err) => {
+                            if err.downcast_ref::<Unauthorized>().is_some() {
+                                (ctx_done.on_logout)();
+                                return;
+                            }
+                            body.append(&message_label(&format!(
+                                "Could not load artists: {err:#}"
+                            )));
+                        }
                     }
-                }
-                Err(err) => {
-                    if err.downcast_ref::<Unauthorized>().is_some() {
-                        (ctx_done.on_logout)();
-                        return;
-                    }
-                    clear_box(&body);
-                    body.append(&message_label(&format!("Could not load artists: {err:#}")));
-                }
+                },
+            );
+        })
+    };
+    actions.append(&sorting::sort_control(
+        ARTIST_SORT_KEYS,
+        ctx.nav.sort_choice(PAGE, DEFAULT),
+        {
+            let nav = ctx.nav.clone();
+            let load = load.clone();
+            move |choice| {
+                nav.set_sort_choice(PAGE, choice);
+                load();
             }
         },
-    );
+    ));
+    load();
     root
 }
 
+/// Sort keys for any album grid.
+const ALBUM_SORT_KEYS: &[SortKey] = &[
+    SortKey {
+        id: "title",
+        label: "Title",
+    },
+    SortKey {
+        id: "artist",
+        label: "Artist",
+    },
+    SortKey {
+        id: "year",
+        label: "Release year",
+    },
+    SortKey {
+        id: "date",
+        label: "Date added",
+    },
+];
+
+/// Maps an album sort choice onto Jellyfin's `SortBy` keys.
+fn album_sort(choice: SortChoice) -> api::Sort {
+    let by = match choice.key {
+        "artist" => "AlbumArtist",
+        "year" => "ProductionYear",
+        "date" => "DateCreated",
+        _ => "SortName",
+    };
+    api::Sort::new(by, choice.ascending)
+}
+
 fn albums_page(ctx: &UiContext) -> ScrolledWindow {
+    const PAGE: &str = "albums";
+    const DEFAULT: SortChoice = SortChoice::new("title", true);
     let PageShell {
         root,
-        header: PageHeader { subtitle, .. },
+        header: PageHeader {
+            actions, subtitle, ..
+        },
         body,
     } = page_shell(ctx, "Albums", "The complete record collection");
     body.append(&message_label("Consulting the archive…"));
 
-    let client = ctx.client.clone();
-    let weak_root = root.downgrade();
-    let ctx_done = ctx.clone();
-    spawn_task(
-        async move { api::get_all_albums(&client).await },
-        move |result| {
-            if weak_root.upgrade().is_none() {
-                return;
-            }
-            match result {
-                Ok(albums) => {
+    let load: Rc<dyn Fn()> = {
+        let ctx = ctx.clone();
+        let body = body.clone();
+        let subtitle = subtitle.clone();
+        Rc::new(move || {
+            let sort = album_sort(ctx.nav.sort_choice(PAGE, DEFAULT));
+            clear_box(&body);
+            body.append(&message_label("Consulting the archive…"));
+            let client = ctx.client.clone();
+            let ctx_done = ctx.clone();
+            let body = body.clone();
+            let subtitle = subtitle.clone();
+            spawn_task(
+                async move { api::get_all_albums(&client, &sort).await },
+                move |result| {
                     clear_box(&body);
-                    subtitle.set_label(&format!("{} albums", albums.len()));
-                    if albums.is_empty() {
-                        body.append(&message_label("No albums in this archive."));
-                    } else {
-                        body.append(&album_grid(&ctx_done, &albums, 148));
+                    match result {
+                        Ok(albums) => {
+                            subtitle.set_label(&format!("{} albums", albums.len()));
+                            if albums.is_empty() {
+                                body.append(&message_label("No albums in this archive."));
+                            } else {
+                                body.append(&album_grid(&ctx_done, &albums, 148));
+                            }
+                        }
+                        Err(err) => {
+                            if err.downcast_ref::<Unauthorized>().is_some() {
+                                (ctx_done.on_logout)();
+                                return;
+                            }
+                            body.append(&message_label(&format!("Could not load albums: {err:#}")));
+                        }
                     }
-                }
-                Err(err) => {
-                    if err.downcast_ref::<Unauthorized>().is_some() {
-                        (ctx_done.on_logout)();
-                        return;
-                    }
-                    clear_box(&body);
-                    body.append(&message_label(&format!("Could not load albums: {err:#}")));
-                }
+                },
+            );
+        })
+    };
+    actions.append(&sorting::sort_control(
+        ALBUM_SORT_KEYS,
+        ctx.nav.sort_choice(PAGE, DEFAULT),
+        {
+            let nav = ctx.nav.clone();
+            let load = load.clone();
+            move |choice| {
+                nav.set_sort_choice(PAGE, choice);
+                load();
             }
         },
-    );
+    ));
+    load();
     root
 }
 

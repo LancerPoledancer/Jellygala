@@ -17,6 +17,7 @@ pub mod settings;
 pub mod sidebar;
 pub mod sigil_slider;
 pub mod snapshots;
+pub mod sorting;
 pub mod track_menu;
 pub mod turntable;
 pub mod window_controls;

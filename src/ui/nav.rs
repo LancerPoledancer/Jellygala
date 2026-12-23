@@ -7,6 +7,7 @@
 //! that belonged to it.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use gtk4::prelude::*;
@@ -18,6 +19,7 @@ use crate::jellyfin::client::Client;
 use crate::playback_controller::PlaybackController;
 use crate::ui::art::ArtCache;
 use crate::ui::likes::LikedState;
+use crate::ui::sorting::SortChoice;
 use crate::ui::track_menu::TrackMenu;
 use crate::ui::{home, library, sidebar::Sidebar, Notice, SnapshotBus};
 
@@ -186,6 +188,8 @@ pub struct Navigator {
     downloads: Rc<Downloads>,
     track_menu: TrackMenu,
     liked: LikedState,
+    /// Per-page sort choices, kept for the session.
+    sort_choices: RefCell<HashMap<String, SortChoice>>,
 }
 
 impl Navigator {
@@ -217,6 +221,7 @@ impl Navigator {
             downloads: Downloads::shared(),
             track_menu: track_menu.clone(),
             liked: liked.clone(),
+            sort_choices: RefCell::new(HashMap::new()),
         })
     }
 
@@ -237,6 +242,21 @@ impl Navigator {
 
     pub fn search_model(&self) -> Rc<SearchModel> {
         self.search.clone()
+    }
+
+    /// The saved sort for a page, or `default` when it was never changed.
+    pub fn sort_choice(&self, page: &str, default: SortChoice) -> SortChoice {
+        self.sort_choices
+            .borrow()
+            .get(page)
+            .copied()
+            .unwrap_or(default)
+    }
+
+    pub fn set_sort_choice(&self, page: &str, choice: SortChoice) {
+        self.sort_choices
+            .borrow_mut()
+            .insert(page.to_string(), choice);
     }
 
     /// The widget hosting routed pages. Useful as an anchor for popovers that

@@ -52,10 +52,11 @@ pub fn build(ctx: &UiContext) -> GtkBox {
     let ctx_done = ctx.clone();
     spawn_task(
         async move {
+            let sort = api::Sort::default();
             tokio::try_join!(
                 api::get_recently_played_tracks(&client, 200),
-                api::get_favorite_albums(&client),
-                api::get_favorite_tracks(&client),
+                api::get_favorite_albums(&client, &sort),
+                api::get_favorite_tracks(&client, &sort),
             )
         },
         move |result| {
@@ -157,7 +158,7 @@ fn build_sections(
         let count_weak = count_label.downgrade();
         let options = TrackListOptions {
             remove_on_unfavorite: true,
-            on_tracks_changed: Some(Rc::new(move |_len| {
+            on_track_removed: Some(Rc::new(move |_index| {
                 let next = count.get().saturating_sub(1);
                 count.set(next);
                 if let Some(label) = count_weak.upgrade() {

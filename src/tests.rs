@@ -512,7 +512,7 @@ fn browse_endpoints_and_token_auth() {
     };
     let client = Client::from_session(&session).unwrap();
 
-    let artists = block_on(api::get_artists(&client)).expect("artists");
+    let artists = block_on(api::get_artists(&client, &api::Sort::default())).expect("artists");
     assert_eq!(artists.len(), 1);
     assert_eq!(artists[0].id, "artist-1");
     assert_eq!(artists[0].name, "The Testers");
@@ -538,7 +538,7 @@ fn browse_endpoints_and_token_auth() {
 
     // A stale token surfaces as Unauthorized so the UI can return to login.
     let stale = Client::new(&server.base_url(), Some("stale"), Some("user-1")).unwrap();
-    let error = block_on(api::get_artists(&stale)).unwrap_err();
+    let error = block_on(api::get_artists(&stale, &api::Sort::default())).unwrap_err();
     assert!(error.downcast_ref::<Unauthorized>().is_some());
 
     let requests = server.requests();
@@ -597,7 +597,8 @@ fn favorites_recent_search_playlists_and_toggles() {
     };
     let client = Client::from_session(&session).unwrap();
 
-    let albums = block_on(api::get_favorite_albums(&client)).expect("favorite albums");
+    let albums = block_on(api::get_favorite_albums(&client, &api::Sort::default()))
+        .expect("favorite albums");
     assert_eq!(albums.len(), 1);
     assert_eq!(albums[0].id, "album-1");
     assert_eq!(albums[0].artist_name(), "The Testers");
@@ -608,7 +609,8 @@ fn favorites_recent_search_playlists_and_toggles() {
     assert!(album.is_favorite());
     assert_eq!(album.artist_name(), "The Testers");
 
-    let tracks = block_on(api::get_favorite_tracks(&client)).expect("favorite tracks");
+    let tracks = block_on(api::get_favorite_tracks(&client, &api::Sort::default()))
+        .expect("favorite tracks");
     assert_eq!(tracks.len(), 1);
     assert_eq!(tracks[0].id, "track-1");
     assert!(tracks[0].is_favorite());
