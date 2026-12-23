@@ -78,7 +78,7 @@ pub fn build(ctx: &UiContext) -> ScrolledWindow {
     folder.add_css_class("jg-btn");
     {
         let downloads = ctx.downloads.clone();
-        folder.connect_clicked(move |_| downloads.open_folder());
+        folder.connect_clicked(move |_| crate::ui::open_downloads_folder(&downloads));
     }
     header.actions.append(&play);
     header.actions.append(&folder);

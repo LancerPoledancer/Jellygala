@@ -83,7 +83,8 @@ impl AudioCache {
         }
     }
 
-    #[cfg(test)]
+    /// A cache at an explicit directory and budget, instead of the user's
+    /// cache directory (tests and custom setups).
     pub fn with_root(root: PathBuf, max_bytes: u64) -> Self {
         Self {
             root,

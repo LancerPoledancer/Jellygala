@@ -574,7 +574,7 @@ impl SettingsData {
         open.add_css_class("jg-btn");
         {
             let downloads = downloads.clone();
-            open.connect_clicked(move |_| downloads.open_folder());
+            open.connect_clicked(move |_| crate::ui::open_downloads_folder(&downloads));
         }
         body.append(&path_row(
             "Location",

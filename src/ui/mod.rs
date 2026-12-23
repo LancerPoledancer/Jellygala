@@ -25,14 +25,13 @@ pub mod turntable;
 pub mod window_controls;
 
 use std::future::Future;
-use std::rc::Rc;
 use std::sync::OnceLock;
 
 use gtk4::prelude::*;
 use tokio::runtime::Runtime;
 
 /// Callback used to surface errors in the shell's banner.
-pub type Notice = Rc<dyn Fn(Option<&str>)>;
+pub use jellygala_core::Notice;
 
 /// Re-export the snapshots module's SnapshotBus for use in other modules.
 pub use snapshots::SnapshotBus;
@@ -102,4 +101,19 @@ where
             on_done(result);
         }
     }));
+}
+
+/// Opens the downloads folder in the user's file manager.
+pub fn open_downloads_folder(downloads: &crate::downloads::Downloads) {
+    let path = downloads.root();
+    if let Err(err) = std::fs::create_dir_all(path) {
+        downloads.notify(Some(&format!("Could not create {}: {err}", path.display())));
+        return;
+    }
+    let uri = gtk4::gio::File::for_path(path).uri();
+    if let Err(err) =
+        gtk4::gio::AppInfo::launch_default_for_uri(&uri, None::<&gtk4::gio::AppLaunchContext>)
+    {
+        downloads.notify(Some(&format!("Could not open the downloads folder: {err}")));
+    }
 }

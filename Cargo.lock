@@ -823,7 +823,21 @@ dependencies = [
  "glib",
  "gstreamer",
  "gtk4",
+ "jellygala-core",
  "pango",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "jellygala-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "directories",
  "reqwest",
  "serde",
  "serde_json",

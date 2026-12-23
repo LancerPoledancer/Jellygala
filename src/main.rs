@@ -1,16 +1,14 @@
 mod assets;
-mod audio_cache;
-mod config;
-mod downloads;
-mod jellyfin;
-mod lidarr;
 mod playback_controller;
 mod player;
-mod queue;
 mod skin;
 #[cfg(test)]
 mod tests;
 mod ui;
+
+// The server clients, queue, cache, downloads and settings live in the shared
+// core crate; they stay reachable under their old paths for the UI code.
+pub use jellygala_core::{audio_cache, config, downloads, jellyfin, lidarr, queue};
 
 use std::rc::Rc;
 
@@ -250,6 +248,12 @@ fn main() {
     if let Err(err) = gstreamer::init() {
         eprintln!("warning: GStreamer initialization failed: {err}");
     }
+
+    // The core crate runs downloads on the app's async runtime and delivers
+    // their completions on the GTK main thread.
+    downloads::Downloads::shared().set_spawner(Rc::new(|transfer, done| {
+        ui::spawn_task(transfer, move |result| done(result));
+    }));
 
     let app = Application::builder()
         .application_id("dev.grayson.Jellygala")

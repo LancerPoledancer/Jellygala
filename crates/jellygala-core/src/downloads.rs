@@ -12,17 +12,25 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-use gtk4::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::jellyfin::api::{Track, UserData};
 use crate::jellyfin::client::Client;
-use crate::ui::Notice;
+use crate::Notice;
+
+/// A transfer future handed to the app's async runtime.
+pub type Transfer = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
+
+/// Runs a transfer and delivers its result on the main thread. The frontend
+/// installs this, so the core does not pick a runtime or an event loop.
+pub type Spawner = Rc<dyn Fn(Transfer, Box<dyn FnOnce(Result<()>)>)>;
 
 /// How many tracks download at the same time. The rest wait in the queue so a
 /// whole album does not open dozens of parallel connections.
@@ -114,6 +122,8 @@ pub struct Downloads {
     listeners: RefCell<Vec<(u64, DownloadListener)>>,
     next_listener: Cell<u64>,
     on_notice: RefCell<Option<Notice>>,
+    /// Runs transfers on the frontend's runtime, installed once at startup.
+    spawner: RefCell<Option<Spawner>>,
 }
 
 impl Downloads {
@@ -133,6 +143,7 @@ impl Downloads {
             listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(1),
             on_notice: RefCell::new(None),
+            spawner: RefCell::new(None),
         })
     }
 
@@ -163,7 +174,13 @@ impl Downloads {
         *self.on_notice.borrow_mut() = Some(notice);
     }
 
-    fn notify(&self, message: Option<&str>) {
+    /// Installs the runtime bridge used to run transfers.
+    pub fn set_spawner(&self, spawner: Spawner) {
+        *self.spawner.borrow_mut() = Some(spawner);
+    }
+
+    /// Surfaces a message in the shell's banner (or stderr before one exists).
+    pub fn notify(&self, message: Option<&str>) {
         if let Some(message) = message {
             let handler = self.on_notice.borrow().clone();
             if let Some(handler) = handler {
@@ -289,21 +306,30 @@ impl Downloads {
 
         let bitrate =
             crate::config::download_bitrate(&crate::config::load_settings().download_quality);
+        let Some(spawner) = self.spawner.borrow().clone() else {
+            self.finish(
+                &track,
+                attempt,
+                Err(anyhow::anyhow!("no async runtime installed")),
+            );
+            return;
+        };
         let weak = Rc::downgrade(self);
         let progress = std::sync::Arc::new(crate::audio_cache::DownloadProgress::default());
         let track_for_task = track.clone();
-        crate::ui::spawn_task(
-            async move {
-                client
-                    .download_stream_at(&track_for_task.id, &part, &progress, bitrate)
-                    .await
-            },
-            move |result| {
+        let transfer: Transfer = Box::pin(async move {
+            client
+                .download_stream_at(&track_for_task.id, &part, &progress, bitrate)
+                .await
+        });
+        spawner(
+            transfer,
+            Box::new(move |result| {
                 if let Some(downloads) = weak.upgrade() {
                     downloads.finish(&track, attempt, result);
                     downloads.pump();
                 }
-            },
+            }),
         );
     }
 
@@ -390,23 +416,6 @@ impl Downloads {
         }
         self.save();
         self.emit();
-    }
-
-    /// Opens the downloads folder in the user's file manager.
-    pub fn open_folder(&self) {
-        if let Err(err) = fs::create_dir_all(&self.root) {
-            self.notify(Some(&format!(
-                "Could not create {}: {err}",
-                self.root.display()
-            )));
-            return;
-        }
-        let uri = gtk4::gio::File::for_path(&self.root).uri();
-        if let Err(err) =
-            gtk4::gio::AppInfo::launch_default_for_uri(&uri, None::<&gtk4::gio::AppLaunchContext>)
-        {
-            self.notify(Some(&format!("Could not open the downloads folder: {err}")));
-        }
     }
 
     fn save(&self) {

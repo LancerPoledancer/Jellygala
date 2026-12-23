@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -260,23 +261,25 @@ pub fn load_session() -> Option<Session> {
     Some(session)
 }
 
-/// Writes the session file with mode 0600 (owner read/write only).
+/// Writes the session file with mode 0600 (owner read/write only) on Unix.
 pub fn save_session(session: &Session) -> Result<()> {
     let dir = config_dir();
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    #[cfg(unix)]
     let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
 
     let path = session_path();
     let text = toml::to_string_pretty(session).context("serializing session")?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
         .open(&path)
         .with_context(|| format!("opening {}", path.display()))?;
     file.write_all(text.as_bytes())?;
     // The mode passed to open() only applies when the file is newly created.
+    #[cfg(unix)]
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
         .with_context(|| format!("securing {}", path.display()))?;
     Ok(())
