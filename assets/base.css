@@ -1109,10 +1109,34 @@ scrollbar.vertical > range > trough {
   padding-right: 16px;
 }
 
-/* Overlay scrollbars keep their fade-in behaviour; the shelf reserves a strip
- * underneath its captions so the bar never sits on the artist name. */
-.jg-shelf {
-  padding-bottom: 12px;
+/* Horizontal shelves hide their scrollbar and show round chevrons over the
+ * row edges while the pointer hovers. The bar stays functional (it drives the
+ * viewport), it just never draws. */
+.jg-shelf-scroll scrollbar {
+  opacity: 0;
+}
+
+button.jg-shelf-arrow {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--jg-line-strong);
+  background-color: rgba(10, 10, 10, 0.72);
+  background-image: none;
+  color: var(--jg-text);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+
+button.jg-shelf-arrow:hover {
+  background-color: rgba(10, 10, 10, 0.92);
+  border-color: var(--jg-accent);
+}
+
+button.jg-shelf-arrow:focus-visible {
+  outline: 2px solid var(--jg-accent);
+  outline-offset: 1px;
 }
 
 /* Full-bleed turntable: the record runs edge to edge, so the framed panel

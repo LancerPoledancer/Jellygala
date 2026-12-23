@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, Entry, FlowBox, GestureClick, Label, ListBox, ListBoxRow,
-    Orientation, Picture, PolicyType, ScrolledWindow, SelectionMode,
+    Align, Box as GtkBox, Button, Entry, EventControllerMotion, FlowBox, GestureClick, Image,
+    Label, ListBox, ListBoxRow, Orientation, Overlay, Picture, PolicyType, ScrolledWindow,
+    SelectionMode,
 };
 
 use crate::jellyfin::api::{self, Album, Artist, Track};
@@ -151,14 +152,123 @@ fn finish_section_header(title: &impl IsA<gtk4::Widget>, count: Option<usize>) -
     (row, count_label)
 }
 
-pub fn hscroll(content: &impl IsA<gtk4::Widget>) -> ScrolledWindow {
+/// A horizontal shelf with no visible scrollbar. Chevron buttons overlay the
+/// row edges while the pointer hovers it, scrolling one page per click.
+pub fn hscroll(content: &impl IsA<gtk4::Widget>) -> gtk4::Widget {
     let scroll = ScrolledWindow::new();
     scroll.set_policy(PolicyType::Automatic, PolicyType::Never);
     scroll.set_propagate_natural_height(true);
     scroll.set_hexpand(true);
     scroll.add_css_class("jg-shelf-scroll");
     scroll.set_child(Some(content));
-    scroll
+
+    let overlay = Overlay::new();
+    overlay.set_child(Some(&scroll));
+    overlay.set_hexpand(true);
+
+    let adjustment = scroll.hadjustment();
+
+    let arrow = |icon_name: &str, align: Align| {
+        let image = Image::from_icon_name(icon_name);
+        let button = Button::new();
+        button.add_css_class("jg-shelf-arrow");
+        button.set_halign(align);
+        button.set_valign(Align::Center);
+        button.set_margin_start(8);
+        button.set_margin_end(8);
+        button.set_visible(false);
+        button.set_child(Some(&image));
+        button
+    };
+    let left = arrow("go-previous-symbolic", Align::Start);
+    let right = arrow("go-next-symbolic", Align::End);
+    overlay.add_overlay(&left);
+    overlay.add_overlay(&right);
+
+    // One easing tick callback per shelf: clicks only move the target, so
+    // repeated clicks never start competing animations.
+    let target = Rc::new(Cell::new(adjustment.value()));
+    let ticking = Rc::new(Cell::new(false));
+    let scroll_by: Rc<dyn Fn(f64)> = {
+        let overlay = overlay.clone();
+        let adjustment = adjustment.clone();
+        let target = target.clone();
+        let ticking = ticking.clone();
+        Rc::new(move |direction: f64| {
+            let step = (adjustment.page_size() * 0.8).max(140.0);
+            let max = (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
+            target.set((target.get() + direction * step).clamp(adjustment.lower(), max));
+            if ticking.replace(true) {
+                return;
+            }
+            let adjustment = adjustment.clone();
+            let target = target.clone();
+            let ticking = ticking.clone();
+            overlay.add_tick_callback(move |_widget, _clock| {
+                let goal = target.get();
+                let delta = goal - adjustment.value();
+                if delta.abs() < 0.5 && goal == target.get() {
+                    adjustment.set_value(goal);
+                    ticking.set(false);
+                    return gtk4::glib::ControlFlow::Break;
+                }
+                adjustment.set_value(adjustment.value() + delta * 0.3);
+                gtk4::glib::ControlFlow::Continue
+            });
+        })
+    };
+    for (button, direction) in [(&left, -1.0), (&right, 1.0)] {
+        let scroll_by = scroll_by.clone();
+        button.connect_clicked(move |_| scroll_by(direction));
+    }
+
+    // Arrows show only while hovering, and only where there is more to see.
+    let hovered = Rc::new(Cell::new(false));
+    let update = {
+        let left = left.clone();
+        let right = right.clone();
+        let adjustment = adjustment.clone();
+        let hovered = hovered.clone();
+        Rc::new(move || {
+            let lower = adjustment.lower();
+            let max = (adjustment.upper() - adjustment.page_size()).max(lower);
+            let value = adjustment.value();
+            let scrollable = max > lower + 1.0;
+            let hovered = hovered.get();
+            left.set_visible(hovered && scrollable && value > lower + 1.0);
+            right.set_visible(hovered && scrollable && value < max - 1.0);
+        })
+    };
+    {
+        let motion = EventControllerMotion::new();
+        {
+            let hovered = hovered.clone();
+            let update = update.clone();
+            motion.connect_enter(move |_, _, _| {
+                hovered.set(true);
+                update();
+            });
+        }
+        {
+            let hovered = hovered.clone();
+            let update = update.clone();
+            motion.connect_leave(move |_| {
+                hovered.set(false);
+                update();
+            });
+        }
+        overlay.add_controller(motion);
+    }
+    {
+        let update = update.clone();
+        adjustment.connect_value_changed(move |_| update());
+    }
+    {
+        let update = update.clone();
+        adjustment.connect_changed(move |_| update());
+    }
+
+    overlay.upcast()
 }
 
 /// Loads album artwork through the shared cache without keeping the widget
