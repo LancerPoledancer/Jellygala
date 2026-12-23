@@ -63,10 +63,10 @@ fn platter(w: f64, h: f64) -> (f64, f64, f64) {
 /// Pivot position and stroke scale of the tonearm for a canvas size. Shared
 /// by the drawing code and the lyrics layout, which starts just right of it.
 fn tonearm(w: f64, h: f64) -> (f64, f64, f64) {
-    let (cx, _, disc_r) = platter(w, h);
+    let (cx, cy, disc_r) = platter(w, h);
     let s = (disc_r / 96.5).min(3.0);
-    let pivot_x = (w * 0.52).max(cx + disc_r + 14.0 * s);
-    (pivot_x, h * 0.18, s)
+    // The bearing sits off the record's upper-right edge, like a real deck.
+    (cx + disc_r * 0.976, cy - disc_r * 0.41, s)
 }
 
 struct TurntableState {
@@ -890,93 +890,116 @@ fn draw_tonearm(
     accent: Color,
     has_track: bool,
 ) {
-    // The stand-off hugs the record's edge so the right side of the panel
-    // stays free, and the arm reaches deep across the vinyl.
+    // The bearing sits off the record's upper-right edge; the arm sweeps
+    // down-left and the needle rides the outer grooves below-right of the
+    // spindle, like a record just dropped.
     let (pivot_x, pivot_y, s) = tonearm(w, h);
     let (tip_x, tip_y) = if has_track {
-        // Needle resting on the grooves, aligned with the pivot.
-        let dx = pivot_x - cx;
-        let dy = pivot_y - cy;
-        let len = (dx * dx + dy * dy).sqrt().max(1.0);
-        let needle_r = disc_r * 0.52;
-        (cx + dx / len * needle_r, cy + dy / len * needle_r)
+        let sweep: f64 = 0.75; // radians below horizontal
+        let needle_r = disc_r * 0.70;
+        (cx + needle_r * sweep.cos(), cy + needle_r * sweep.sin())
     } else {
-        // Arm parked away from the record.
-        (pivot_x + w * 0.01, pivot_y + h * 0.50)
+        // Arm resting on its clip along the right edge of the plinth: same
+        // length as when playing, just swung away from the record.
+        (pivot_x + 20.0 * s, pivot_y + h * 0.75)
     };
     let arm_angle = (tip_y - pivot_y).atan2(tip_x - pivot_x);
+    let (dir_x, dir_y) = (arm_angle.cos(), arm_angle.sin());
 
-    // Shadow.
+    // Shadow of the arm on the record.
     cr.set_source_rgba(0.0, 0.0, 0.0, if light { 0.18 } else { 0.40 });
-    cr.set_line_width(7.0 * s);
-    cr.move_to(pivot_x + 2.0 * s, pivot_y + 5.0 * s);
-    cr.line_to(tip_x + 2.0 * s, tip_y + 5.0 * s);
+    cr.set_line_width(5.0 * s);
+    cr.move_to(pivot_x + 3.0 * s, pivot_y + 5.0 * s);
+    cr.line_to(tip_x + 3.0 * s, tip_y + 5.0 * s);
     cr.stroke().ok();
 
-    // Base.
-    set_color(cr, accent.with_alpha(0.35));
-    cr.arc(pivot_x, pivot_y, 15.0 * s, 0.0, TAU);
-    cr.fill().ok();
-    let base_gradient = cairo::RadialGradient::new(
-        pivot_x - 4.0 * s,
-        pivot_y - 4.0 * s,
-        1.0,
-        pivot_x,
-        pivot_y,
-        13.0 * s,
-    );
-    base_gradient.add_color_stop_rgba(0.0, 0.55, 0.54, 0.52, 1.0);
-    base_gradient.add_color_stop_rgba(1.0, 0.14, 0.13, 0.13, 1.0);
-    cr.arc(pivot_x, pivot_y, 13.0 * s, 0.0, TAU);
-    let _ = cr.set_source(&base_gradient);
-    cr.fill().ok();
-    set_color(cr, accent.with_alpha(0.75));
-    cr.set_line_width(1.4 * s);
-    cr.arc(pivot_x, pivot_y, 13.0 * s, 0.0, TAU);
-    cr.stroke().ok();
-    cr.set_source_rgba(0.88, 0.86, 0.82, 0.9);
-    cr.arc(pivot_x, pivot_y, 4.2 * s, 0.0, TAU);
-    cr.fill().ok();
-
-    // Arm tube.
-    cr.set_source_rgba(0.06, 0.06, 0.07, 0.95);
-    cr.set_line_width(5.5 * s);
+    // Counterweight behind the bearing.
+    let cw_x = pivot_x - dir_x * 17.0 * s;
+    let cw_y = pivot_y - dir_y * 17.0 * s;
+    cr.set_source_rgba(0.34, 0.33, 0.32, 0.9);
+    cr.set_line_width(2.4 * s);
     cr.move_to(pivot_x, pivot_y);
-    cr.line_to(tip_x, tip_y);
+    cr.line_to(cw_x, cw_y);
     cr.stroke().ok();
-    let arm_gradient = cairo::LinearGradient::new(pivot_x, pivot_y, tip_x, tip_y);
-    arm_gradient.add_color_stop_rgba(0.0, 0.78, 0.77, 0.74, 0.95);
-    arm_gradient.add_color_stop_rgba(1.0, 0.42, 0.41, 0.40, 0.95);
-    cr.set_line_width(2.6 * s);
-    cr.move_to(pivot_x, pivot_y);
-    cr.line_to(tip_x, tip_y);
-    let _ = cr.set_source(&arm_gradient);
-    cr.stroke().ok();
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.35);
-    cr.set_line_width(0.8 * s);
-    cr.move_to(pivot_x - 0.5 * s, pivot_y - 0.5 * s);
-    cr.line_to(tip_x - 0.5 * s, tip_y - 0.5 * s);
-    cr.stroke().ok();
-
-    // Headshell and cartridge.
     cr.save().ok();
-    cr.translate(tip_x, tip_y);
+    cr.translate(cw_x, cw_y);
     cr.rotate(arm_angle);
-    cr.set_source_rgba(0.0, 0.0, 0.0, 0.45);
-    rounded_rect(cr, -14.0 * s, -4.0 * s, 28.0 * s, 14.0 * s, 4.0 * s);
-    cr.fill().ok();
-    let shell_gradient = cairo::LinearGradient::new(0.0, -8.0 * s, 0.0, 8.0 * s);
-    shell_gradient.add_color_stop_rgba(0.0, 0.80, 0.78, 0.74, 1.0);
-    shell_gradient.add_color_stop_rgba(1.0, 0.30, 0.29, 0.29, 1.0);
-    rounded_rect(cr, -16.0 * s, -7.0 * s, 28.0 * s, 13.0 * s, 4.0 * s);
-    let _ = cr.set_source(&shell_gradient);
-    cr.fill().ok();
-    set_color(cr, accent.with_alpha(0.65));
-    cr.set_line_width(1.0 * s);
-    rounded_rect(cr, -16.0 * s, -7.0 * s, 28.0 * s, 13.0 * s, 4.0 * s);
-    cr.stroke().ok();
-    cr.set_source_rgba(0.10, 0.09, 0.09, 0.95);
-    rounded_rect(cr, -10.0 * s, -3.5 * s, 17.0 * s, 7.5 * s, 2.0 * s);
+    let weight = cairo::LinearGradient::new(0.0, -5.0 * s, 0.0, 5.0 * s);
+    weight.add_color_stop_rgba(0.0, 0.44, 0.43, 0.42, 1.0);
+    weight.add_color_stop_rgba(0.55, 0.14, 0.14, 0.15, 1.0);
+    weight.add_color_stop_rgba(1.0, 0.33, 0.32, 0.31, 1.0);
+    rounded_rect(cr, -5.5 * s, -5.0 * s, 11.0 * s, 10.0 * s, 2.5 * s);
+    let _ = cr.set_source(&weight);
     cr.fill().ok();
     cr.restore().ok();
+
+    // Chrome arm tube: a dark outline with a bright core.
+    cr.set_source_rgba(0.08, 0.08, 0.09, 0.95);
+    cr.set_line_width(3.6 * s);
+    cr.move_to(pivot_x, pivot_y);
+    cr.line_to(tip_x, tip_y);
+    cr.stroke().ok();
+    // Gradient across the tube (perpendicular to the arm) for the chrome look.
+    let tube = cairo::LinearGradient::new(
+        pivot_x + dir_y * 1.8 * s,
+        pivot_y - dir_x * 1.8 * s,
+        pivot_x - dir_y * 1.8 * s,
+        pivot_y + dir_x * 1.8 * s,
+    );
+    tube.add_color_stop_rgba(0.0, 0.16, 0.16, 0.16, 1.0);
+    tube.add_color_stop_rgba(0.55, 0.60, 0.59, 0.57, 1.0);
+    tube.add_color_stop_rgba(1.0, 0.94, 0.93, 0.90, 1.0);
+    cr.set_line_width(1.8 * s);
+    cr.move_to(pivot_x, pivot_y);
+    cr.line_to(tip_x, tip_y);
+    let _ = cr.set_source(&tube);
+    cr.stroke().ok();
+
+    // Headshell: black cartridge angled inward from the arm.
+    cr.save().ok();
+    cr.translate(tip_x, tip_y);
+    cr.rotate(arm_angle + 0.6);
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.5);
+    rounded_rect(cr, -7.0 * s, -2.5 * s, 17.0 * s, 8.0 * s, 2.0 * s);
+    cr.fill().ok();
+    let shell = cairo::LinearGradient::new(0.0, -4.0 * s, 0.0, 4.0 * s);
+    shell.add_color_stop_rgba(0.0, 0.34, 0.33, 0.32, 1.0);
+    shell.add_color_stop_rgba(1.0, 0.06, 0.06, 0.06, 1.0);
+    rounded_rect(cr, -8.0 * s, -3.0 * s, 16.0 * s, 6.5 * s, 1.5 * s);
+    let _ = cr.set_source(&shell);
+    cr.fill().ok();
+    set_color(cr, accent.with_alpha(0.45));
+    cr.set_line_width(0.7 * s);
+    rounded_rect(cr, -8.0 * s, -3.0 * s, 16.0 * s, 6.5 * s, 1.5 * s);
+    cr.stroke().ok();
+    // Cartridge block and stylus.
+    cr.set_source_rgba(0.10, 0.09, 0.09, 0.95);
+    rounded_rect(cr, -6.0 * s, -1.4 * s, 9.0 * s, 3.0 * s, 1.0 * s);
+    cr.fill().ok();
+    cr.restore().ok();
+
+    // Bearing housing at the pivot.
+    cr.set_source_rgba(0.0, 0.0, 0.0, if light { 0.20 } else { 0.45 });
+    cr.arc(pivot_x + 1.5 * s, pivot_y + 2.5 * s, 8.5 * s, 0.0, TAU);
+    cr.fill().ok();
+    let base = cairo::RadialGradient::new(
+        pivot_x - 2.5 * s,
+        pivot_y - 2.5 * s,
+        0.5,
+        pivot_x,
+        pivot_y,
+        7.5 * s,
+    );
+    base.add_color_stop_rgba(0.0, 0.60, 0.59, 0.56, 1.0);
+    base.add_color_stop_rgba(1.0, 0.09, 0.09, 0.09, 1.0);
+    cr.arc(pivot_x, pivot_y, 7.5 * s, 0.0, TAU);
+    let _ = cr.set_source(&base);
+    cr.fill().ok();
+    set_color(cr, accent.with_alpha(0.55));
+    cr.set_line_width(0.9 * s);
+    cr.arc(pivot_x, pivot_y, 7.5 * s, 0.0, TAU);
+    cr.stroke().ok();
+    cr.set_source_rgba(0.90, 0.88, 0.84, 0.9);
+    cr.arc(pivot_x, pivot_y, 2.4 * s, 0.0, TAU);
+    cr.fill().ok();
 }

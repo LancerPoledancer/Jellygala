@@ -872,18 +872,30 @@ fn toggle_like(context: &Rc<ListContext>, index: usize) {
         move |result| match result {
             Ok(()) => {
                 item.set_favorite(next);
-                context.model.items_changed(index as u32, 1, 1);
                 ctx_done.liked.set(&item_id, next);
                 if !next && context.options.remove_on_unfavorite {
                     context.model.remove(index as u32);
                     if let Some(callback) = &context.options.on_track_removed {
                         callback(index);
                     }
+                } else {
+                    refresh_row(&context.model, index, &item);
                 }
             }
             Err(err) => report_action_error(&ctx_done, "update the like", &err),
         },
     );
+}
+
+/// Re-binds one row after its item changed in place.
+///
+/// `items_changed(index, 1, 1)` is ignored by GtkListView when the removal and
+/// addition counts match, so the row widget would keep stale contents (the
+/// heart is the visible symptom). Removing and re-inserting the same item makes
+/// the list release and bind the row again.
+fn refresh_row(model: &gio::ListStore, index: usize, item: &TrackItem) {
+    model.remove(index as u32);
+    model.insert(index as u32, item);
 }
 
 /// How a track list turns row activations and queue actions into playback.
@@ -1251,7 +1263,9 @@ pub fn build_track_list(
                 }
             }
             for index in changed {
-                model.items_changed(index, 1, 1);
+                if let Some(item) = model.item(index).and_downcast::<TrackItem>() {
+                    refresh_row(&model, index as usize, &item);
+                }
             }
         });
         let liked = ctx.liked.clone();
