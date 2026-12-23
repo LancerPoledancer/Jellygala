@@ -12,6 +12,7 @@ use crate::playback_controller::{PlaybackController, PlaybackSnapshot};
 use crate::queue::RepeatMode;
 use crate::ui::art::ArtCache;
 use crate::ui::likes::LikedState;
+use crate::ui::marquee::{self, MarqueeState};
 use crate::ui::sigil_slider::{self, SigilKind};
 use crate::ui::{spawn_task, Notice, SnapshotBus};
 
@@ -30,8 +31,8 @@ pub struct PlaybackBar {
 /// after the browse page is torn down.
 #[derive(Clone)]
 struct PlaybackBarView {
-    title: glib::WeakRef<Label>,
-    artist: glib::WeakRef<Label>,
+    title: std::rc::Weak<MarqueeState>,
+    artist: std::rc::Weak<MarqueeState>,
     cover: glib::WeakRef<Image>,
     shuffle: glib::WeakRef<Button>,
     repeat: glib::WeakRef<Button>,
@@ -79,19 +80,12 @@ impl PlaybackBar {
         cover_button.set_tooltip_text(Some("Turntable"));
         cover_button.set_child(Some(&cover));
 
-        let title = Label::builder()
-            .label("Nothing playing")
-            .xalign(0.0)
-            .ellipsize(gtk4::pango::EllipsizeMode::End)
-            .build();
-        title.add_css_class("jg-transport-title");
-
-        let artist = Label::builder()
-            .label("Choose a track from the archive")
-            .xalign(0.0)
-            .ellipsize(gtk4::pango::EllipsizeMode::End)
-            .build();
-        artist.add_css_class("jg-transport-artist");
+        // The now-playing lines are fixed-width marquees: long names never
+        // reflow the transport, they scroll through after a pause.
+        let (title, title_state) = marquee::marquee(260, "jg-transport-title");
+        let (artist, artist_state) = marquee::marquee(260, "jg-transport-artist");
+        title_state.set_text("Nothing playing");
+        artist_state.set_text("Choose a track from the archive");
 
         let text = GtkBox::new(Orientation::Vertical, 1);
         text.set_hexpand(true);
@@ -338,8 +332,8 @@ impl PlaybackBar {
 
         let cover_album = Rc::new(RefCell::new(None));
         let view = PlaybackBarView {
-            title: title.downgrade(),
-            artist: artist.downgrade(),
+            title: Rc::downgrade(&title_state),
+            artist: Rc::downgrade(&artist_state),
             cover: cover.downgrade(),
             shuffle: shuffle.downgrade(),
             repeat: repeat.downgrade(),
@@ -441,9 +435,10 @@ impl PlaybackBar {
 
 impl PlaybackBarView {
     fn update(&self, snapshot: &PlaybackSnapshot) {
+        let (Some(title), Some(artist)) = (self.title.upgrade(), self.artist.upgrade()) else {
+            return;
+        };
         let (
-            Some(title),
-            Some(artist),
             Some(cover),
             Some(shuffle),
             Some(repeat),
@@ -452,8 +447,6 @@ impl PlaybackBarView {
             Some(mute),
             Some(like),
         ) = (
-            self.title.upgrade(),
-            self.artist.upgrade(),
             self.cover.upgrade(),
             self.shuffle.upgrade(),
             self.repeat.upgrade(),
@@ -468,8 +461,8 @@ impl PlaybackBarView {
 
         match snapshot.current_item() {
             Some(item) => {
-                title.set_label(&item.track.title);
-                artist.set_label(&format!("{} — {}", item.track.artist, item.track.album));
+                title.set_text(&item.track.title);
+                artist.set_text(&format!("{} — {}", item.track.artist, item.track.album));
                 match &item.track.album_id {
                     Some(album_id) => {
                         let changed = self.cover_album.borrow().as_deref() != Some(album_id);
@@ -508,8 +501,8 @@ impl PlaybackBarView {
                 like.set_sensitive(true);
             }
             None => {
-                title.set_label("Nothing playing");
-                artist.set_label("Choose a track from the archive");
+                title.set_text("Nothing playing");
+                artist.set_text("Choose a track from the archive");
                 *self.cover_album.borrow_mut() = None;
                 cover.set_visible(false);
                 *self.liked_now.borrow_mut() = None;

@@ -8,6 +8,7 @@ pub mod library;
 pub mod likes;
 pub mod login;
 pub mod lyrics;
+pub mod marquee;
 pub mod nav;
 pub mod offline;
 pub mod playback;

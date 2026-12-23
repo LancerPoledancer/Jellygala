@@ -574,6 +574,14 @@ scale.jg-sigil-scale {
   padding: 8px 14px 10px 14px;
 }
 
+/* The transport marquee scrolls by moving its (hidden) scrollbar, so the bar
+ * must keep working while never drawing. */
+.jg-marquee scrollbar {
+  opacity: 0;
+  min-height: 0;
+  min-width: 0;
+}
+
 .jg-transport-title {
   font-family: var(--jg-font-display);
   font-size: 16px;

@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, Entry, EventControllerMotion, FlowBox, GestureClick, Image,
-    Label, ListBox, ListBoxRow, Orientation, Overlay, Picture, PolicyType, ScrolledWindow,
-    SelectionMode,
+    Align, Box as GtkBox, Button, Entry, EventControllerMotion, EventControllerScroll,
+    EventControllerScrollFlags, FlowBox, GestureClick, Image, Label, ListBox, ListBoxRow,
+    Orientation, Overlay, Picture, PolicyType, ScrolledWindow, SelectionMode,
 };
 
 use crate::jellyfin::api::{self, Album, Artist, Track};
@@ -165,6 +165,30 @@ pub fn hscroll(content: &impl IsA<gtk4::Widget>) -> gtk4::Widget {
     let overlay = Overlay::new();
     overlay.set_child(Some(&scroll));
     overlay.set_hexpand(true);
+
+    // The row pages only through its arrows: wheel notches and trackpad
+    // swipes over it go to the page instead of nudging the shelf sideways.
+    {
+        let wheel = EventControllerScroll::new(EventControllerScrollFlags::BOTH_AXES);
+        wheel.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let overlay_weak = overlay.downgrade();
+        wheel.connect_scroll(move |_controller, dx, dy| {
+            if dx.abs() <= dy.abs() {
+                if let Some(page) = overlay_weak
+                    .upgrade()
+                    .and_then(|overlay| overlay.ancestor(ScrolledWindow::static_type()))
+                    .and_downcast::<ScrolledWindow>()
+                {
+                    let adjustment = page.vadjustment();
+                    let max = (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
+                    adjustment
+                        .set_value((adjustment.value() + dy * 50.0).clamp(adjustment.lower(), max));
+                }
+            }
+            gtk4::glib::Propagation::Stop
+        });
+        overlay.add_controller(wheel);
+    }
 
     let adjustment = scroll.hadjustment();
 
