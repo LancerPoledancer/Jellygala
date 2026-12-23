@@ -275,7 +275,7 @@ button.jg-row-like.liked {
 }
 
 .jg-row-like-glyph {
-  font-size: 11px;
+  font-size: 18px;
 }
 
 .jg-row-marker {
@@ -313,7 +313,9 @@ button.jg-heart-btn:hover {
 }
 
 .jg-heart-glyph {
-  font-size: 15px;
+  /* The heart's ink sits small inside its em box: oversize it so it reads
+   * the same weight as the neighbouring icons. */
+  font-size: 18px;
 }
 
 /* Per-row options: an ellipsis that opens the same menu as right-click. */
@@ -629,7 +631,7 @@ button.jg-transport-like.liked {
 }
 
 .jg-transport-like-glyph {
-  font-size: 13px;
+  font-size: 18px;
 }
 
 /* The speed button carries a text label instead of an icon. */
@@ -666,7 +668,7 @@ button.jg-speed-btn {
 
 .jg-queue-heading {
   font-family: var(--jg-font-display);
-  font-size: 20px;
+  font-size: 18px;
   letter-spacing: var(--jg-display-tracking);
   color: var(--jg-text);
 }
@@ -1182,7 +1184,7 @@ button.jg-shelf-arrow:focus-visible {
 
 .jg-lyrics-line {
   font-family: var(--jg-font-body);
-  font-size: 20px;
+  font-size: 18px;
   line-height: 1.35;
   color: var(--jg-soft);
 }
