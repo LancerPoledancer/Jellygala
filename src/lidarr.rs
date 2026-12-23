@@ -229,6 +229,25 @@ impl Client {
         self.put(&format!("/album/{id}"), album).await
     }
 
+    /// Asks Lidarr to refresh its download queue from the download clients -
+    /// the same task its UI refresh triggers.
+    pub async fn refresh_downloads(&self) -> Result<()> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Command<'a> {
+            name: &'a str,
+        }
+        let _: serde_json::Value = self
+            .post(
+                "/command",
+                &Command {
+                    name: "RefreshMonitoredDownloads",
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Starts a search for the given album ids (Lidarr's `AlbumSearch`).
     pub async fn album_search(&self, album_ids: &[i64]) -> Result<()> {
         #[derive(Serialize)]

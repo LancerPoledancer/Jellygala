@@ -16,9 +16,12 @@ use crate::config;
 use crate::lidarr::{self, QueueRecord};
 use crate::ui::components;
 use crate::ui::nav::UiContext;
-use crate::ui::spawn_task;
+use crate::ui::{spawn_background, spawn_task};
 
 const REFRESH: Duration = Duration::from_secs(1);
+/// How often Lidarr is asked to refresh its own queue, in seconds. Every
+/// poll would flood its command queue.
+const LIDARR_REFRESH_SECS: u32 = 10;
 
 /// The live widgets of one queue entry, kept so polls can update them.
 struct QueueRow {
@@ -76,19 +79,40 @@ pub fn build(ctx: &UiContext) -> gtk4::Widget {
     let rows: Rows = Rc::new(RefCell::new(Vec::new()));
     let busy = Rc::new(Cell::new(false));
 
+    // Nudges Lidarr to re-read its download clients, like its own refresh.
+    let refresh_lidarr: Rc<dyn Fn()> = {
+        let client = client.clone();
+        Rc::new(move || {
+            let client = client.clone();
+            spawn_background(async move {
+                if let Err(err) = client.refresh_downloads().await {
+                    eprintln!("warning: could not refresh Lidarr downloads: {err:#}");
+                }
+            });
+        })
+    };
+
     // First load, then keep the progress moving while the page exists.
     load_queue(ctx, &client, &body, &scroll, &rows, &busy);
+    refresh_lidarr();
     {
         let ctx = ctx.clone();
         let client = client.clone();
         let body = body.clone();
         let rows = rows.clone();
         let busy = busy.clone();
+        let refresh_lidarr = refresh_lidarr.clone();
+        let ticks = Rc::new(Cell::new(0u32));
         let scroll = scroll.downgrade();
         glib::timeout_add_local(REFRESH, move || {
             let Some(scroll) = scroll.upgrade() else {
                 return glib::ControlFlow::Break;
             };
+            let tick = ticks.get().wrapping_add(1);
+            ticks.set(tick);
+            if tick % LIDARR_REFRESH_SECS == 0 {
+                refresh_lidarr();
+            }
             load_queue(&ctx, &client, &body, &scroll, &rows, &busy);
             glib::ControlFlow::Continue
         });
