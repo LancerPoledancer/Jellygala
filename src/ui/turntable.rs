@@ -15,6 +15,8 @@ use std::time::Instant;
 use gtk4::prelude::*;
 use gtk4::{cairo, gdk, glib, Align, Box as GtkBox, DrawingArea, GestureDrag, Orientation};
 
+use jellygala_gst::scratch::ScratchNoise;
+
 use crate::jellyfin::client::Client;
 use crate::playback_controller::{PlaybackController, PlaybackSnapshot};
 use crate::ui::art::ArtCache;
@@ -36,6 +38,19 @@ const SECONDS_PER_TURN: f64 = 60.0 / RPM;
 
 /// Fastest fling after a scratch, as a multiple of the nominal speed.
 const FLING_MAX: f64 = 8.0 * ANGLE_PER_SEC;
+
+/// Fraction of its extra speed a flung platter keeps after one second. The
+/// motor also pulls it back to the nominal speed, so this only decays the
+/// part the swipe added.
+const FLING_DECAY: f64 = 0.08;
+
+/// Extra speed below which the fling counts as settled, radians per second.
+const FLING_STOP: f64 = 0.15;
+
+/// Audio scrubbed per radian of coasting, relative to the held-platter
+/// mapping: a fling is a gesture, so one visual turn carries further than
+/// when the hand is on the record.
+const FLING_GAIN: f64 = 2.0;
 
 /// Throttle between seeks while the platter is scrubbed, like the seek bar:
 /// the muted pipeline stays near the hand, so releasing lands instantly.
@@ -107,6 +122,8 @@ struct Scratch {
     last_target: Cell<f64>,
     /// The output was muted for the scratch and must be unmuted at the end.
     muted: Cell<bool>,
+    /// Synthesized needle noise that follows the platter.
+    noise: ScratchNoise,
     /// Latest angular velocity sample for the fling, radians per second.
     velocity: Cell<f64>,
     last_sample: Cell<Option<(Instant, f64)>>,
@@ -136,6 +153,7 @@ impl Scratch {
             self.controller.set_muted(true);
             self.muted.set(true);
         }
+        self.noise.start();
         self.state.borrow_mut().scratching = true;
         self.show_position();
     }
@@ -179,6 +197,7 @@ impl Scratch {
             self.velocity.set(delta / dt);
         }
         self.last_sample.set(Some((now, delta)));
+        self.noise.set_level(self.hand_level());
     }
 
     fn end(&self) {
@@ -209,12 +228,17 @@ impl Scratch {
         }
     }
 
-    /// Keeps the position following the coasting platter, so a fling scrubs
-    /// as far as it visibly spins.
-    fn coast(&self, angle: f64, finished: bool) {
-        self.offset
-            .set(self.offset.get() + angle / TAU * SECONDS_PER_TURN);
+    /// Keeps the position and the needle noise following the coasting
+    /// platter: the motor pulls it back to the nominal speed while the fling
+    /// carries it, and the hiss fades with the fling.
+    fn coast(&self, motor_turn: f64, extra_turn: f64, extra_speed: f64, finished: bool) {
+        self.offset.set(
+            self.offset.get()
+                + motor_turn / TAU * SECONDS_PER_TURN
+                + extra_turn / TAU * SECONDS_PER_TURN * FLING_GAIN,
+        );
         self.show_position();
+        self.noise.set_level(extra_speed / ANGLE_PER_SEC);
         if finished {
             self.settle();
         } else {
@@ -238,6 +262,7 @@ impl Scratch {
             self.seek_to(target);
         }
         self.controller.set_scrub_position(None);
+        self.noise.stop();
         if self.muted.replace(false) {
             self.controller.set_muted(false);
         }
@@ -258,6 +283,21 @@ impl Scratch {
         self.controller.seek(target as u64);
     }
 
+    /// Hand speed as a fraction of the nominal platter speed, for the needle
+    /// noise. A stale sample means the record is held still: no hiss.
+    fn hand_level(&self) -> f64 {
+        let fresh = self
+            .last_sample
+            .get()
+            .map(|(then, _)| then.elapsed().as_millis() < 120)
+            .unwrap_or(false);
+        if fresh {
+            self.velocity.get().abs() / ANGLE_PER_SEC
+        } else {
+            0.0
+        }
+    }
+
     /// Position the platter has turned to, clamped to the track.
     fn target(&self) -> f64 {
         let duration = self
@@ -269,7 +309,7 @@ impl Scratch {
     }
 
     /// Reports the platter position to the UI, so the transport and lyrics
-    /// follow the hand; the pipeline is moved separately by [`scrub_seek`].
+    /// follow the hand; the pipeline follows through playback-rate changes.
     fn show_position(&self) {
         self.controller
             .set_scrub_position(Some(self.target() as u64));
@@ -377,14 +417,21 @@ fn ensure_tick(
             // A flung record coasts down before settling; the song
             // follows the same rotation so the scrub matches the spin.
             if state.spin.abs() > 0.02 {
-                let turn = state.spin * delta;
-                state.angle = (state.angle + turn).rem_euclid(TAU);
-                state.spin *= 0.9f64.powf(delta * 60.0);
-                let finished = state.spin.abs() < 0.02;
+                // The motor keeps pulling the platter back to the nominal
+                // speed; the fling is only the extra velocity on top.
+                let motor = if state.playing && state.has_track {
+                    ANGLE_PER_SEC
+                } else {
+                    0.0
+                };
+                let extra = state.spin;
+                state.angle = (state.angle + (motor + extra) * delta).rem_euclid(TAU);
+                state.spin *= FLING_DECAY.powf(delta);
+                let finished = state.spin.abs() < FLING_STOP;
                 if finished {
                     state.spin = 0.0;
                 }
-                coast = Some((turn, finished));
+                coast = Some((motor * delta, extra * delta, extra, finished));
                 redraw = true;
             } else if animations && state.playing && state.has_track {
                 state.angle = (state.angle + ANGLE_PER_SEC * delta) % TAU;
@@ -398,9 +445,9 @@ fn ensure_tick(
         }
         let angle = state.angle;
         drop(state);
-        if let Some((turn, finished)) = coast {
+        if let Some((motor_turn, extra_turn, speed, finished)) = coast {
             if let Some(scratch) = weak_scratch.upgrade() {
-                scratch.coast(turn, finished);
+                scratch.coast(motor_turn, extra_turn, speed, finished);
             }
         }
         if redraw {
@@ -607,6 +654,7 @@ pub fn build(
         last_seek: Cell::new(Instant::now()),
         last_target: Cell::new(0.0),
         muted: Cell::new(false),
+        noise: ScratchNoise::new(),
         velocity: Cell::new(0.0),
         last_sample: Cell::new(None),
     });

@@ -70,7 +70,9 @@ impl PlaybackBar {
         let cover = Image::new();
         cover.set_pixel_size(46);
         cover.set_valign(Align::Center);
-        cover.set_visible(false);
+        // The square is reserved even with no artwork, so the transport keeps
+        // the same height whether or not something is playing.
+        cover.set_size_request(46, 46);
         cover.add_css_class("jg-transport-cover");
 
         // The artwork doubles as the turntable toggle, like the button.
@@ -468,20 +470,19 @@ impl PlaybackBarView {
                         let changed = self.cover_album.borrow().as_deref() != Some(album_id);
                         if changed {
                             *self.cover_album.borrow_mut() = Some(album_id.clone());
-                            cover.set_visible(false);
+                            cover.set_paintable(None::<&gtk4::gdk::Texture>);
                             let cover_for_load = cover.clone();
                             self.art
                                 .load(&self.client, album_id, ART_SIZE, move |texture| {
                                     if let Some(texture) = texture {
                                         cover_for_load.set_paintable(Some(&texture));
-                                        cover_for_load.set_visible(true);
                                     }
                                 });
                         }
                     }
                     None => {
                         *self.cover_album.borrow_mut() = None;
-                        cover.set_visible(false);
+                        cover.set_paintable(None::<&gtk4::gdk::Texture>);
                     }
                 }
 
@@ -504,7 +505,7 @@ impl PlaybackBarView {
                 title.set_text("Nothing playing");
                 artist.set_text("Choose a track from the archive");
                 *self.cover_album.borrow_mut() = None;
-                cover.set_visible(false);
+                cover.set_paintable(None::<&gtk4::gdk::Texture>);
                 *self.liked_now.borrow_mut() = None;
                 set_transport_liked(&like, false);
                 like.set_sensitive(false);

@@ -35,7 +35,7 @@ impl Sidebar {
     ) -> Rc<Self> {
         let root = GtkBox::new(Orientation::Vertical, 0);
         root.add_css_class("jg-sidebar");
-        root.set_size_request(168, -1);
+        root.set_size_request(252, -1);
         // Hexpanding children (the list) would otherwise make the whole
         // sidebar compute as expandable and split the window 50/50.
         root.set_hexpand(false);
@@ -46,6 +46,9 @@ impl Sidebar {
         let (list, nav_buttons, playlist_box) = Self::nav_content(&nav);
         let scrolled = ScrolledWindow::new();
         scrolled.set_policy(PolicyType::Never, PolicyType::Automatic);
+        // A classic scrollbar (not the hover-only overlay) so a long list of
+        // playlists visibly overflows instead of just getting cut off.
+        scrolled.set_overlay_scrolling(false);
         scrolled.set_vexpand(true);
         scrolled.set_hexpand(true);
         scrolled.set_child(Some(&list));
@@ -69,7 +72,7 @@ impl Sidebar {
     }
 
     fn nav_content(nav: &Rc<Navigator>) -> (GtkBox, Vec<(Section, Button)>, GtkBox) {
-        let list = GtkBox::new(Orientation::Vertical, 2);
+        let list = GtkBox::new(Orientation::Vertical, 4);
         list.add_css_class("jg-sidebar-list");
         let mut buttons = Vec::new();
 
@@ -144,7 +147,7 @@ impl Sidebar {
         list.append(&downloads);
 
         list.append(&heading("PLAYLISTS"));
-        let playlist_box = GtkBox::new(Orientation::Vertical, 2);
+        let playlist_box = GtkBox::new(Orientation::Vertical, 4);
         playlist_box.add_css_class("jg-sidebar-playlist-list");
         list.append(&playlist_box);
 
@@ -167,7 +170,7 @@ impl Sidebar {
         button.add_css_class("jg-nav-btn");
         button.set_halign(gtk4::Align::Fill);
 
-        let body = GtkBox::new(Orientation::Horizontal, 9);
+        let body = GtkBox::new(Orientation::Horizontal, 13);
         let text = Label::builder()
             .label(label)
             .xalign(0.0)
@@ -283,7 +286,7 @@ impl Sidebar {
         button.add_css_class("jg-nav-btn");
         button.add_css_class("jg-playlist-new");
 
-        let body = GtkBox::new(Orientation::Horizontal, 9);
+        let body = GtkBox::new(Orientation::Horizontal, 13);
         let icon = Image::from_icon_name("list-add-symbolic");
         icon.add_css_class("jg-nav-icon");
         let text = Label::builder()
@@ -378,7 +381,7 @@ impl Sidebar {
         button.set_halign(gtk4::Align::Fill);
         button.set_tooltip_text(Some(label_text));
 
-        let body = GtkBox::new(Orientation::Horizontal, 9);
+        let body = GtkBox::new(Orientation::Horizontal, 13);
         let icon = Image::from_icon_name("media-playlist-consecutive-symbolic");
         icon.add_css_class("jg-nav-icon");
         let text = Label::builder()

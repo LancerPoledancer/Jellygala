@@ -425,19 +425,19 @@ popover.jg-search-popover {
 
 .jg-sidebar-heading {
   font-family: var(--jg-font-label);
-  font-size: 9px;
+  font-size: 13px;
   font-weight: 700;
-  letter-spacing: 0.34em;
+  letter-spacing: 0.30em;
   color: rgba(201, 164, 92, 0.8);
-  margin: 14px 2px 3px 2px;
-  padding-bottom: 3px;
+  margin: 20px 3px 5px 3px;
+  padding-bottom: 5px;
   border-bottom: 1px solid rgba(201, 164, 92, 0.16);
 }
 
 button.jg-nav-btn {
-  border-radius: 2px;
+  border-radius: 3px;
   border: 1px solid transparent;
-  padding: 3px 6px;
+  padding: 5px 9px;
   color: var(--jg-soft);
   background: none;
   background-image: none;
@@ -471,13 +471,13 @@ button.jg-nav-btn.active {
 }
 
 .jg-nav-icon {
-  -gtk-icon-size: 15px;
+  -gtk-icon-size: 22px;
   color: rgba(201, 164, 92, 0.72);
 }
 
 .jg-nav-heart {
-  font-size: 15px;
-  min-width: 15px;
+  font-size: 22px;
+  min-width: 22px;
 }
 
 button.jg-nav-btn:hover .jg-nav-icon,
@@ -487,15 +487,16 @@ button.jg-nav-btn.active .jg-nav-icon {
 
 .jg-nav-label {
   font-family: var(--jg-font-label);
-  font-size: 12px;
+  font-size: 18px;
   letter-spacing: 0.10em;
 }
 
 .jg-sidebar-empty {
   font-family: var(--jg-font-display);
   font-style: italic;
+  font-size: 18px;
   color: rgba(201, 164, 92, 0.55);
-  padding: 2px 8px;
+  padding: 3px 10px;
 }
 
 .jg-page-title,
