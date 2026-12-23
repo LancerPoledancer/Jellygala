@@ -10,9 +10,10 @@
 use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gtk4::prelude::*;
-use gtk4::{cairo, gdk, glib, Align, Box as GtkBox, DrawingArea, Orientation};
+use gtk4::{cairo, gdk, glib, Align, Box as GtkBox, DrawingArea, GestureDrag, Orientation};
 
 use crate::jellyfin::client::Client;
 use crate::playback_controller::{PlaybackController, PlaybackSnapshot};
@@ -25,6 +26,13 @@ const TURNTABLE_ART_SIZE: u32 = 360;
 /// Rotation speed in radians per second; the frame clock supplies the time
 /// delta so the record turns at the same speed on any refresh rate.
 const ANGLE_PER_SEC: f64 = 1.36;
+
+/// Seconds of audio covered by one full scratch rotation of the record.
+const SECONDS_PER_TURN: f64 = 4.0;
+
+/// Minimum gap between seeks while scratching: each one is a network
+/// round-trip to the server as well as a local audio seek.
+const SCRATCH_SEEK: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// Padding kept around the label circle inside its own canvas.
 const LABEL_PAD: f64 = 6.0;
@@ -59,6 +67,10 @@ struct TurntableState {
     angle: f64,
     playing: bool,
     has_track: bool,
+    /// The pointer is holding the record: rotation follows the drag.
+    scratching: bool,
+    /// Coasting speed after a fling, radians per second.
+    spin: f64,
     track_id: Option<String>,
     art: Option<cairo::ImageSurface>,
     art_token: u64,
@@ -67,6 +79,164 @@ struct TurntableState {
     arm: Option<LayerCache>,
     /// Low-resolution buffer the rotating label is drawn into.
     label_scratch: Option<cairo::ImageSurface>,
+}
+
+/// One scratch interaction: the platter follows the pointer, the song scrubs
+/// with it, and the release velocity keeps the record coasting.
+struct Scratch {
+    state: Rc<RefCell<TurntableState>>,
+    controller: Rc<PlaybackController>,
+    label: glib::WeakRef<DrawingArea>,
+    /// Pointer press point, in the gesture widget's coordinates.
+    origin: Cell<(f64, f64)>,
+    /// Pointer angle around the disc on the previous update, radians.
+    last_angle: Cell<Option<f64>>,
+    /// Song position when the scratch began, and seconds scrubbed since.
+    base: Cell<f64>,
+    offset: Cell<f64>,
+    /// Throttles the seek round-trips.
+    last_seek: Cell<Instant>,
+    /// Latest angular velocity sample for the fling, radians per second.
+    velocity: Cell<f64>,
+    last_sample: Cell<Option<(Instant, f64)>>,
+    was_playing: Cell<bool>,
+}
+
+impl Scratch {
+    fn begin(&self, x: f64, y: f64, cx: f64, cy: f64) {
+        self.origin.set((x, y));
+        self.last_angle.set(Some((y - cy).atan2(x - cx)));
+        self.base
+            .set(self.controller.position_secs().unwrap_or(0) as f64);
+        self.offset.set(0.0);
+        self.velocity.set(0.0);
+        self.last_sample.set(None);
+        self.last_seek
+            .set(Instant::now() - SCRATCH_SEEK - std::time::Duration::from_millis(1));
+        // Grabbing a spinning record stops it; playback resumes on release.
+        self.was_playing.set(self.controller.is_playing());
+        if self.was_playing.get() {
+            self.controller.toggle();
+        }
+        self.state.borrow_mut().scratching = true;
+    }
+
+    fn update(&self, offset_x: f64, offset_y: f64, cx: f64, cy: f64) {
+        let Some(previous) = self.last_angle.get() else {
+            return;
+        };
+        let (origin_x, origin_y) = self.origin.get();
+        let x = origin_x + offset_x;
+        let y = origin_y + offset_y;
+        let angle = (y - cy).atan2(x - cx);
+        let mut delta = angle - previous;
+        while delta > std::f64::consts::PI {
+            delta -= TAU;
+        }
+        while delta < -std::f64::consts::PI {
+            delta += TAU;
+        }
+        self.last_angle.set(Some(angle));
+
+        let mut state = self.state.borrow_mut();
+        if !state.scratching {
+            return;
+        }
+        state.angle = (state.angle + delta).rem_euclid(TAU);
+        drop(state);
+        if let Some(label) = self.label.upgrade() {
+            label.queue_draw();
+        }
+
+        self.offset
+            .set(self.offset.get() + delta / TAU * SECONDS_PER_TURN);
+
+        let now = Instant::now();
+        if let Some((then, _)) = self.last_sample.get() {
+            let dt = now.duration_since(then).as_secs_f64().max(0.001);
+            self.velocity.set(delta / dt);
+        }
+        self.last_sample.set(Some((now, delta)));
+
+        if now.duration_since(self.last_seek.get()) >= SCRATCH_SEEK {
+            self.last_seek.set(now);
+            self.seek();
+        }
+    }
+
+    fn end(&self) {
+        {
+            let mut state = self.state.borrow_mut();
+            if !state.scratching {
+                return;
+            }
+            state.scratching = false;
+            state.spin = self.velocity.get().clamp(-25.0, 25.0);
+        }
+        self.last_angle.set(None);
+        self.seek();
+        if self.was_playing.get() {
+            self.controller.toggle();
+        }
+    }
+
+    /// Scrubs to the position the platter has turned to. The seek also
+    /// reports the new position to the server, so the play state follows.
+    fn seek(&self) {
+        let duration = self
+            .controller
+            .duration_secs()
+            .map(|seconds| seconds as f64)
+            .unwrap_or(f64::MAX);
+        let target = (self.base.get() + self.offset.get()).clamp(0.0, duration);
+        self.controller.seek(target as u64);
+    }
+}
+
+/// Wires a drag on `area` into the shared scratch. `center` maps the widget
+/// size to the platter centre; `require_disc` limits the grab to the vinyl.
+fn attach_scratch(
+    area: &DrawingArea,
+    scratch: &Rc<Scratch>,
+    center: Rc<dyn Fn(i32, i32) -> (f64, f64)>,
+    require_disc: bool,
+) {
+    let gesture = GestureDrag::new();
+    gesture.set_button(gdk::BUTTON_PRIMARY);
+    {
+        let scratch = scratch.clone();
+        let center = center.clone();
+        let weak = area.downgrade();
+        gesture.connect_drag_begin(move |_, x, y| {
+            let Some(area) = weak.upgrade() else {
+                return;
+            };
+            let (cx, cy) = center(area.width(), area.height());
+            if !require_disc || disc_hit(area.width(), area.height(), x, y) {
+                scratch.begin(x, y, cx, cy);
+            }
+        });
+    }
+    {
+        let scratch = scratch.clone();
+        let weak = area.downgrade();
+        gesture.connect_drag_update(move |_, offset_x, offset_y| {
+            let Some(area) = weak.upgrade() else {
+                return;
+            };
+            let (cx, cy) = center(area.width(), area.height());
+            scratch.update(offset_x, offset_y, cx, cy);
+        });
+    }
+    {
+        let scratch = scratch.clone();
+        gesture.connect_drag_end(move |_, _, _| scratch.end());
+    }
+    {
+        let scratch = scratch.clone();
+        gesture.connect_cancel(move |_, _| scratch.end());
+    }
+    area.add_controller(gesture);
 }
 
 /// Key describing everything a cached layer depends on: canvas size plus the
@@ -174,6 +344,8 @@ pub fn build(
         angle: 0.0,
         playing: false,
         has_track: false,
+        scratching: false,
+        spin: 0.0,
         track_id: None,
         art: None,
         art_token: 0,
@@ -259,7 +431,7 @@ pub fn build(
         let weak_canvas = canvas.downgrade();
         gesture.connect_released(move |_, _, x, y| {
             if let Some(canvas) = weak_canvas.upgrade() {
-                if disc_hit(&canvas, x, y) {
+                if disc_hit(canvas.width(), canvas.height(), x, y) {
                     controller.toggle();
                 }
             }
@@ -270,7 +442,7 @@ pub fn build(
         let weak_canvas = canvas.downgrade();
         motion.connect_motion(move |_, x, y| {
             if let Some(canvas) = weak_canvas.upgrade() {
-                let name = disc_hit(&canvas, x, y).then_some("pointer");
+                let name = disc_hit(canvas.width(), canvas.height(), x, y).then_some("pointer");
                 canvas.set_cursor_from_name(name);
             }
         });
@@ -281,6 +453,39 @@ pub fn build(
             }
         });
         canvas.add_controller(motion);
+    }
+
+    // Scratch: dragging the platter spins it and scrubs the song; a fling
+    // leaves it coasting. Both the grooves and the center label grab.
+    {
+        let scratch = Rc::new(Scratch {
+            state: state.clone(),
+            controller: controller.clone(),
+            label: label_canvas.downgrade(),
+            origin: Cell::new((0.0, 0.0)),
+            last_angle: Cell::new(None),
+            base: Cell::new(0.0),
+            offset: Cell::new(0.0),
+            last_seek: Cell::new(Instant::now()),
+            velocity: Cell::new(0.0),
+            last_sample: Cell::new(None),
+            was_playing: Cell::new(false),
+        });
+        attach_scratch(
+            &canvas,
+            &scratch,
+            Rc::new(|width, height| {
+                let (cx, cy, _) = platter(f64::from(width), f64::from(height));
+                (cx, cy)
+            }),
+            true,
+        );
+        attach_scratch(
+            &label_canvas,
+            &scratch,
+            Rc::new(|width, height| (f64::from(width) / 2.0, f64::from(height) / 2.0)),
+            false,
+        );
     }
 
     // Animation: driven by the frame clock so the record turns once per
@@ -306,9 +511,24 @@ pub fn build(
                 .map(|settings| settings.is_gtk_enable_animations())
                 .unwrap_or(true);
             let mut state = state.borrow_mut();
-            if animations && state.playing && state.has_track {
-                state.angle = (state.angle + ANGLE_PER_SEC * delta) % TAU;
-                drop(state);
+            let mut redraw = false;
+            if !state.scratching {
+                // A flung record coasts down before settling.
+                if state.spin.abs() > 0.02 {
+                    state.angle = (state.angle + state.spin * delta).rem_euclid(TAU);
+                    state.spin *= 0.9f64.powf(delta * 60.0);
+                    if state.spin.abs() < 0.02 {
+                        state.spin = 0.0;
+                    }
+                    redraw = true;
+                }
+                if animations && state.playing && state.has_track {
+                    state.angle = (state.angle + ANGLE_PER_SEC * delta) % TAU;
+                    redraw = true;
+                }
+            }
+            drop(state);
+            if redraw {
                 // Only the label rotates; the static record is untouched.
                 if let Some(label) = label_weak.upgrade() {
                     label.queue_draw();
@@ -545,9 +765,9 @@ fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, width: f64, height: f64, ra
 }
 
 /// Whether a point lies on the vinyl disc drawn by [`draw`].
-fn disc_hit(canvas: &DrawingArea, x: f64, y: f64) -> bool {
-    let w = f64::from(canvas.width());
-    let h = f64::from(canvas.height());
+fn disc_hit(width: i32, height: i32, x: f64, y: f64) -> bool {
+    let w = f64::from(width);
+    let h = f64::from(height);
     let (cx, cy, disc_r) = platter(w, h);
     let dx = x - cx;
     let dy = y - cy;
