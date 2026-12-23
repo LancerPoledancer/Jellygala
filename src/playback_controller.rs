@@ -923,6 +923,9 @@ impl PlaybackController {
     pub fn seek(&self, seconds: u64) {
         let _ = self.player.seek(seconds);
         self.report_progress_with_position(Some(seconds.saturating_mul(10_000_000)));
+        // Keep the transport's position display in step with the seek, which
+        // matters while paused (scratching the record).
+        self.emit_change();
     }
 
     pub fn is_playing(&self) -> bool {

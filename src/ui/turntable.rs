@@ -104,6 +104,8 @@ struct Scratch {
 
 impl Scratch {
     fn begin(&self, x: f64, y: f64, cx: f64, cy: f64) {
+        // A new grab catches the record: any coast still running stops.
+        self.state.borrow_mut().spin = 0.0;
         self.origin.set((x, y));
         self.last_angle.set(Some((y - cy).atan2(x - cx)));
         self.base
@@ -111,11 +113,12 @@ impl Scratch {
         self.offset.set(0.0);
         self.velocity.set(0.0);
         self.last_sample.set(None);
-        self.last_seek
-            .set(Instant::now() - SCRATCH_SEEK - std::time::Duration::from_millis(1));
-        // Grabbing a spinning record stops it; playback resumes on release.
-        self.was_playing.set(self.controller.is_playing());
-        if self.was_playing.get() {
+        self.last_seek.set(Instant::now() - SCRATCH_SEEK);
+        // Grabbing a spinning record stops it; playback resumes when the
+        // platter comes to rest.
+        self.was_playing
+            .set(self.was_playing.get() || self.controller.is_playing());
+        if self.controller.is_playing() {
             self.controller.toggle();
         }
         self.state.borrow_mut().scratching = true;
@@ -165,17 +168,43 @@ impl Scratch {
     }
 
     fn end(&self) {
-        {
+        let spin = {
             let mut state = self.state.borrow_mut();
             if !state.scratching {
                 return;
             }
             state.scratching = false;
-            state.spin = self.velocity.get().clamp(-25.0, 25.0);
-        }
+            let spin = self.velocity.get().clamp(-25.0, 25.0);
+            state.spin = if spin.abs() > 0.5 { spin } else { 0.0 };
+            state.spin
+        };
         self.last_angle.set(None);
+        if spin == 0.0 {
+            self.settle();
+        }
+    }
+
+    /// Keeps the song following the coasting platter, so a fling scrubs as
+    /// far as it visibly spins.
+    fn coast(&self, angle: f64, finished: bool) {
+        self.offset
+            .set(self.offset.get() + angle / TAU * SECONDS_PER_TURN);
+        if finished {
+            self.settle();
+            return;
+        }
+        let now = Instant::now();
+        if now.duration_since(self.last_seek.get()) >= SCRATCH_SEEK {
+            self.last_seek.set(now);
+            self.seek();
+        }
+    }
+
+    /// The platter came to rest: land on the scrubbed position and, if the
+    /// record was playing when it was grabbed, start it again.
+    fn settle(&self) {
         self.seek();
-        if self.was_playing.get() {
+        if self.was_playing.replace(false) {
             self.controller.toggle();
         }
     }
@@ -413,36 +442,15 @@ pub fn build(
         });
     }
 
-    // Clicks on the label toggle playback like clicks on the record.
+    // The record is a scratch surface, not a play button: clicking it does
+    // nothing, so a grab can never toggle playback mid-scrub. The cursor
+    // hints when the platter is under the pointer.
     {
-        let controller = controller.clone();
-        let gesture = gtk4::GestureClick::new();
-        gesture.set_button(gtk4::gdk::BUTTON_PRIMARY);
-        gesture.connect_released(move |_, _, _, _| controller.toggle());
-        label_canvas.add_controller(gesture);
-    }
-
-    // Clicking the record toggles playback; the cursor hints when the platter
-    // is under the pointer.
-    {
-        let controller = controller.clone();
-        let gesture = gtk4::GestureClick::new();
-        gesture.set_button(gtk4::gdk::BUTTON_PRIMARY);
-        let weak_canvas = canvas.downgrade();
-        gesture.connect_released(move |_, _, x, y| {
-            if let Some(canvas) = weak_canvas.upgrade() {
-                if disc_hit(canvas.width(), canvas.height(), x, y) {
-                    controller.toggle();
-                }
-            }
-        });
-        canvas.add_controller(gesture);
-
         let motion = gtk4::EventControllerMotion::new();
         let weak_canvas = canvas.downgrade();
         motion.connect_motion(move |_, x, y| {
             if let Some(canvas) = weak_canvas.upgrade() {
-                let name = disc_hit(canvas.width(), canvas.height(), x, y).then_some("pointer");
+                let name = disc_hit(canvas.width(), canvas.height(), x, y).then_some("grab");
                 canvas.set_cursor_from_name(name);
             }
         });
@@ -457,36 +465,35 @@ pub fn build(
 
     // Scratch: dragging the platter spins it and scrubs the song; a fling
     // leaves it coasting. Both the grooves and the center label grab.
-    {
-        let scratch = Rc::new(Scratch {
-            state: state.clone(),
-            controller: controller.clone(),
-            label: label_canvas.downgrade(),
-            origin: Cell::new((0.0, 0.0)),
-            last_angle: Cell::new(None),
-            base: Cell::new(0.0),
-            offset: Cell::new(0.0),
-            last_seek: Cell::new(Instant::now()),
-            velocity: Cell::new(0.0),
-            last_sample: Cell::new(None),
-            was_playing: Cell::new(false),
-        });
-        attach_scratch(
-            &canvas,
-            &scratch,
-            Rc::new(|width, height| {
-                let (cx, cy, _) = platter(f64::from(width), f64::from(height));
-                (cx, cy)
-            }),
-            true,
-        );
-        attach_scratch(
-            &label_canvas,
-            &scratch,
-            Rc::new(|width, height| (f64::from(width) / 2.0, f64::from(height) / 2.0)),
-            false,
-        );
-    }
+    let scratch = Rc::new(Scratch {
+        state: state.clone(),
+        controller: controller.clone(),
+        label: label_canvas.downgrade(),
+        origin: Cell::new((0.0, 0.0)),
+        last_angle: Cell::new(None),
+        base: Cell::new(0.0),
+        offset: Cell::new(0.0),
+        last_seek: Cell::new(Instant::now()),
+        velocity: Cell::new(0.0),
+        last_sample: Cell::new(None),
+        was_playing: Cell::new(false),
+    });
+    attach_scratch(
+        &canvas,
+        &scratch,
+        Rc::new(|width, height| {
+            let (cx, cy, _) = platter(f64::from(width), f64::from(height));
+            (cx, cy)
+        }),
+        true,
+    );
+    attach_scratch(
+        &label_canvas,
+        &scratch,
+        Rc::new(|width, height| (f64::from(width) / 2.0, f64::from(height) / 2.0)),
+        false,
+    );
+    let weak_scratch = Rc::downgrade(&scratch);
 
     // Animation: driven by the frame clock so the record turns once per
     // rendered frame (vsync) instead of on a coarse timer. Stops as soon as
@@ -512,14 +519,19 @@ pub fn build(
                 .unwrap_or(true);
             let mut state = state.borrow_mut();
             let mut redraw = false;
+            let mut coast = None;
             if !state.scratching {
-                // A flung record coasts down before settling.
+                // A flung record coasts down before settling; the song
+                // follows the same rotation so the scrub matches the spin.
                 if state.spin.abs() > 0.02 {
-                    state.angle = (state.angle + state.spin * delta).rem_euclid(TAU);
+                    let turn = state.spin * delta;
+                    state.angle = (state.angle + turn).rem_euclid(TAU);
                     state.spin *= 0.9f64.powf(delta * 60.0);
-                    if state.spin.abs() < 0.02 {
+                    let finished = state.spin.abs() < 0.02;
+                    if finished {
                         state.spin = 0.0;
                     }
+                    coast = Some((turn, finished));
                     redraw = true;
                 }
                 if animations && state.playing && state.has_track {
@@ -528,6 +540,11 @@ pub fn build(
                 }
             }
             drop(state);
+            if let Some((turn, finished)) = coast {
+                if let Some(scratch) = weak_scratch.upgrade() {
+                    scratch.coast(turn, finished);
+                }
+            }
             if redraw {
                 // Only the label rotates; the static record is untouched.
                 if let Some(label) = label_weak.upgrade() {
