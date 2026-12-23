@@ -209,7 +209,7 @@ fn track_sort(choice: SortChoice) -> api::Sort {
 
 fn liked_songs_page(ctx: &UiContext) -> ScrolledWindow {
     const PAGE: &str = "liked-songs";
-    const DEFAULT: SortChoice = SortChoice::new("title", true);
+    const DEFAULT: SortChoice = SortChoice::new("date", false);
 
     let PageShell {
         root,
@@ -349,7 +349,7 @@ fn liked_songs_page(ctx: &UiContext) -> ScrolledWindow {
 
 fn liked_albums_page(ctx: &UiContext) -> ScrolledWindow {
     const PAGE: &str = "liked-albums";
-    const DEFAULT: SortChoice = SortChoice::new("title", true);
+    const DEFAULT: SortChoice = SortChoice::new("date", false);
     let PageShell {
         root,
         header: PageHeader {
@@ -433,7 +433,7 @@ const ARTIST_SORT_KEYS: &[SortKey] = &[
 
 fn artists_page(ctx: &UiContext) -> ScrolledWindow {
     const PAGE: &str = "artists";
-    const DEFAULT: SortChoice = SortChoice::new("name", true);
+    const DEFAULT: SortChoice = SortChoice::new("date", false);
     let PageShell {
         root,
         header: PageHeader {
@@ -535,7 +535,7 @@ fn album_sort(choice: SortChoice) -> api::Sort {
 
 fn albums_page(ctx: &UiContext) -> ScrolledWindow {
     const PAGE: &str = "albums";
-    const DEFAULT: SortChoice = SortChoice::new("title", true);
+    const DEFAULT: SortChoice = SortChoice::new("date", false);
     let PageShell {
         root,
         header: PageHeader {

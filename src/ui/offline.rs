@@ -16,7 +16,7 @@ use crate::ui::nav::UiContext;
 use crate::ui::sorting::{self, SortChoice, SortKey};
 
 const PAGE: &str = "downloads";
-const DEFAULT: SortChoice = SortChoice::new("album", true);
+const DEFAULT: SortChoice = SortChoice::new("date", false);
 
 fn message_label(text: &str) -> Label {
     let label = Label::builder().label(text).xalign(0.0).wrap(true).build();
