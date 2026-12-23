@@ -12,6 +12,7 @@ pub mod nav;
 pub mod offline;
 pub mod playback;
 pub mod queue;
+pub mod requests;
 pub mod settings;
 pub mod sidebar;
 pub mod sigil_slider;

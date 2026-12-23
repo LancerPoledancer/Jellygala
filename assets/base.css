@@ -727,6 +727,61 @@ button.jg-queue-remove:hover {
   padding: 8px 14px 14px 14px;
 }
 
+/* ---------- Discover and requests ---------- */
+
+.jg-discover-search {
+  min-height: 34px;
+}
+
+.jg-discover-row {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--jg-line);
+}
+
+.jg-discover-row:hover {
+  background-color: var(--jg-accent-wash);
+}
+
+.jg-discover-cover {
+  border-radius: var(--jg-radius);
+  background-color: var(--jg-sunken);
+  border: 1px solid var(--jg-line);
+}
+
+.jg-discover-title {
+  font-size: 13px;
+  color: var(--jg-text);
+}
+
+.jg-discover-meta {
+  font-size: 11px;
+  color: var(--jg-muted);
+}
+
+.jg-request-row {
+  padding: 8px;
+  border-bottom: 1px solid var(--jg-line);
+}
+
+.jg-request-title {
+  font-size: 13px;
+  color: var(--jg-text);
+}
+
+.jg-request-meta {
+  font-size: 11px;
+  color: var(--jg-muted);
+}
+
+progressbar.jg-request-progress > trough > progress {
+  background-color: var(--jg-accent);
+}
+
+.jg-request-percent {
+  font-size: 10px;
+  color: var(--jg-muted);
+}
+
 /* ---------- Popovers and menus ---------- */
 
 /*

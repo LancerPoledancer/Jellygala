@@ -14,7 +14,7 @@ use gtk4::{Box as GtkBox, Button, Entry, Image, Label, Orientation, PolicyType, 
 
 use crate::config;
 use crate::jellyfin::api::{self, Album};
-use crate::lidarr::{self, LookupAlbum, RequestDefaults};
+use crate::lidarr::{self, AlbumState, LookupAlbum, RequestDefaults};
 use crate::ui::components;
 use crate::ui::nav::{AlbumRef, Route, UiContext};
 use crate::ui::spawn_task;
@@ -148,9 +148,14 @@ fn run_search(
         async move {
             let lidarr_result = client.album_lookup(&term_owned).await;
             let library_result = api::search_albums(&jf_client, &term_owned).await;
-            (lidarr_result, library_result)
+            // What Lidarr already has or is fetching, so the buttons can say so.
+            let states = match &lidarr_result {
+                Ok(albums) => lidarr::album_states(&client, albums).await,
+                Err(_) => std::collections::HashMap::new(),
+            };
+            (lidarr_result, library_result, states)
         },
-        move |(lidarr_result, library_result)| {
+        move |(lidarr_result, library_result, states)| {
             if generation_done.get() != gen || scroll.upgrade().is_none() {
                 return;
             }
@@ -167,10 +172,15 @@ fn run_search(
                         RequestDefaults::from_settings(&config::load_settings()).is_some();
                     for album in albums {
                         let matched = library_match(&library, &album);
+                        let state = states
+                            .get(&album.foreign_album_id)
+                            .copied()
+                            .unwrap_or(AlbumState::New);
                         let row = result_row(
                             &ctx_done,
                             &album,
                             matched.as_ref(),
+                            state,
                             lidarr_ready,
                             &cover_cache,
                         );
@@ -192,6 +202,7 @@ fn result_row(
     ctx: &UiContext,
     album: &LookupAlbum,
     library: Option<&Album>,
+    state: AlbumState,
     lidarr_ready: bool,
     cover_cache: &CoverCache,
 ) -> GtkBox {
@@ -253,20 +264,36 @@ fn result_row(
                 ctx.navigate(Route::Album(AlbumRef::from_album(&album)));
             });
         }
-        None => {
-            if !lidarr_ready {
+        None => match state {
+            AlbumState::Downloaded => {
+                action.set_label("Downloaded");
                 action.set_sensitive(false);
-                action.set_tooltip_text(Some(
-                    "Choose a root folder and profiles in Settings → Music requests",
-                ));
-            } else {
-                let ctx = ctx.clone();
-                let album = album.clone();
-                action.connect_clicked(move |button| {
-                    request(ctx.clone(), album.clone(), button);
-                });
+                action.set_tooltip_text(Some("Lidarr already has every track"));
             }
-        }
+            AlbumState::Downloading => {
+                action.set_label("Downloading");
+                action.set_sensitive(false);
+                action.set_tooltip_text(Some("Lidarr is downloading this album"));
+            }
+            AlbumState::Monitored | AlbumState::New => {
+                if state == AlbumState::Monitored {
+                    action.set_label("Search");
+                    action.set_tooltip_text(Some("Already in Lidarr - search again"));
+                }
+                if !lidarr_ready {
+                    action.set_sensitive(false);
+                    action.set_tooltip_text(Some(
+                        "Choose a root folder and profiles in Settings → Music requests",
+                    ));
+                } else {
+                    let ctx = ctx.clone();
+                    let album = album.clone();
+                    action.connect_clicked(move |button| {
+                        request(ctx.clone(), album.clone(), button);
+                    });
+                }
+            }
+        },
     }
     row.append(&action);
     row

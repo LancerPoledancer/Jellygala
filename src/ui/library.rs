@@ -67,6 +67,7 @@ pub fn build(ctx: &UiContext, route: &Route) -> gtk4::Widget {
         Route::Albums => albums_page(ctx).upcast(),
         Route::Downloads => crate::ui::offline::build(ctx).upcast(),
         Route::Discover => crate::ui::discover::build(ctx).upcast(),
+        Route::Requests => crate::ui::requests::build(ctx).upcast(),
         Route::Album(album) => album_page(ctx, album).upcast(),
         Route::Artist { id, name } => artist_page(ctx, id, name).upcast(),
         Route::Playlist(playlist) => playlist_page(ctx, playlist).upcast(),

@@ -130,6 +130,10 @@ impl Sidebar {
         buttons.push((Section::Discover, discover.clone()));
         list.append(&discover);
 
+        let requests = Self::nav_button("folder-remote-symbolic", "Requests", nav, Route::Requests);
+        buttons.push((Section::Requests, requests.clone()));
+        list.append(&requests);
+
         let downloads = Self::nav_button(
             "folder-download-symbolic",
             "Downloads",
@@ -184,6 +188,7 @@ impl Sidebar {
             Route::Albums => Section::Albums,
             Route::Downloads => Section::Downloads,
             Route::Discover => Section::Discover,
+            Route::Requests => Section::Requests,
             _ => Section::Home,
         };
         {
