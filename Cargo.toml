@@ -6,10 +6,11 @@ description = "A Linux music player for Jellyfin"
 license = "MIT"
 
 [workspace]
-members = ["crates/jellygala-core"]
+members = ["crates/jellygala-core", "crates/jellygala-gst"]
 
 [dependencies]
 jellygala-core = { path = "crates/jellygala-core" }
+jellygala-gst = { path = "crates/jellygala-gst" }
 gtk4 = { package = "gtk4", version = "0.9", features = ["v4_10"] }
 glib = "0.20"
 # Not imported directly, but enables the pango v1_56 API (FontMap::add_font_file)

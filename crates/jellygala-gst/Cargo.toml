@@ -1,0 +1,11 @@
+[package]
+name = "jellygala-gst"
+version = "0.1.0"
+edition = "2021"
+description = "GStreamer audio backend for Jellygala"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+glib = "0.20"
+gstreamer = "0.23"

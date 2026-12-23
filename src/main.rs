@@ -1,6 +1,5 @@
 mod assets;
 mod playback_controller;
-mod player;
 mod skin;
 #[cfg(test)]
 mod tests;
@@ -9,6 +8,7 @@ mod ui;
 // The server clients, queue, cache, downloads and settings live in the shared
 // core crate; they stay reachable under their old paths for the UI code.
 pub use jellygala_core::{audio_cache, config, downloads, jellyfin, lidarr, queue};
+pub use jellygala_gst::player;
 
 use std::rc::Rc;
 
