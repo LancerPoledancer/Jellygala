@@ -13,7 +13,8 @@ use crate::queue::QueueItem;
 use crate::ui::art::ArtCache;
 use crate::ui::SnapshotBus;
 
-const THUMB_SIZE: u32 = 64;
+/// Queue artwork load resolution: 2x the 48px edge drawn in the row.
+const THUMB_SIZE: u32 = 96;
 
 /// Slide-over queue ledger.
 pub struct QueuePanel {
@@ -224,7 +225,7 @@ impl QueuePanel {
 
         let cover = Picture::new();
         cover.set_content_fit(gtk4::ContentFit::Cover);
-        cover.set_size_request(34, 34);
+        cover.set_size_request(48, 48);
         cover.set_valign(gtk4::Align::Center);
         cover.add_css_class("jg-art");
         cover.set_visible(false);

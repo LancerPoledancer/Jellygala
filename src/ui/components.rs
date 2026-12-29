@@ -297,6 +297,9 @@ pub fn hscroll(content: &impl IsA<gtk4::Widget>) -> gtk4::Widget {
     overlay.upcast()
 }
 
+/// Row artwork edge in px, and the load resolution asked of Jellyfin.
+const ROW_ART_SIZE: u32 = 59;
+
 /// Loads album artwork through the shared cache without keeping the widget
 /// alive through the async callback.
 pub fn art_picture(
@@ -566,7 +569,7 @@ impl TrackRow {
         row.add_css_class("jg-row-box");
         // GtkListView lays rows out at their minimum height; the box's own
         // measure is smaller than a cover row, so ask for the full height.
-        row.set_size_request(-1, if context.options.thumbnails { 54 } else { 44 });
+        row.set_size_request(-1, if context.options.thumbnails { 76 } else { 62 });
 
         let marker = GtkBox::new(Orientation::Vertical, 0);
         marker.add_css_class("jg-row-marker");
@@ -618,7 +621,7 @@ impl TrackRow {
             let picture = Picture::new();
             picture.set_content_fit(gtk4::ContentFit::Cover);
             picture.set_can_shrink(true);
-            picture.set_size_request(42, 42);
+            picture.set_size_request(ROW_ART_SIZE as i32, ROW_ART_SIZE as i32);
             picture.set_halign(Align::Center);
             picture.set_valign(Align::Center);
             picture.add_css_class("jg-row-cover");
@@ -823,7 +826,7 @@ impl TrackRow {
                     context
                         .ctx
                         .art
-                        .load(&context.ctx.client, &album_id, 42, move |texture| {
+                        .load(&context.ctx.client, &album_id, ROW_ART_SIZE, move |texture| {
                             let Some(row) = weak.upgrade() else {
                                 return;
                             };

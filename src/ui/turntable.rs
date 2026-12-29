@@ -42,7 +42,7 @@ const FLING_MAX: f64 = 8.0 * ANGLE_PER_SEC;
 /// Fraction of its extra speed a flung platter keeps after one second. The
 /// motor also pulls it back to the nominal speed, so this only decays the
 /// part the swipe added.
-const FLING_DECAY: f64 = 0.08;
+const FLING_DECAY: f64 = 0.03;
 
 /// Extra speed below which the fling counts as settled, radians per second.
 const FLING_STOP: f64 = 0.15;
@@ -50,11 +50,7 @@ const FLING_STOP: f64 = 0.15;
 /// Audio scrubbed per radian of coasting, relative to the held-platter
 /// mapping: a fling is a gesture, so one visual turn carries further than
 /// when the hand is on the record.
-const FLING_GAIN: f64 = 2.0;
-
-/// Throttle between seeks while the platter is scrubbed, like the seek bar:
-/// the muted pipeline stays near the hand, so releasing lands instantly.
-const SCRATCH_SEEK: std::time::Duration = std::time::Duration::from_millis(120);
+const FLING_GAIN: f64 = 3.0;
 
 /// Largest gap between the last seek and the platter that is left alone when
 /// the scratch settles; seeking again would only flush the stream.
@@ -116,17 +112,13 @@ struct Scratch {
     /// Track the scratch started on; a track that advances mid-scratch (the
     /// muted stream ran to its end) is not seeked again.
     track_id: RefCell<Option<String>>,
-    /// Throttles the seek round-trips while the pipeline follows the hand.
-    last_seek: Cell<Instant>,
     /// Position of the last seek, so a release nearby skips the final flush.
     last_target: Cell<f64>,
-    /// The output was muted for the scratch and must be unmuted at the end.
-    muted: Cell<bool>,
-    /// Synthesized needle noise that follows the platter.
-    noise: ScratchNoise,
     /// Latest angular velocity sample for the fling, radians per second.
     velocity: Cell<f64>,
     last_sample: Cell<Option<(Instant, f64)>>,
+    /// Synthesized needle noise that follows the platter.
+    noise: ScratchNoise,
 }
 
 impl Scratch {
@@ -144,17 +136,9 @@ impl Scratch {
         self.offset.set(0.0);
         self.velocity.set(0.0);
         self.last_sample.set(None);
-        self.last_seek.set(Instant::now() - SCRATCH_SEEK);
         self.last_target.set(self.base.get());
-        // Grabbing a spinning record silences it without stopping the
-        // pipeline: pausing would make the release wait for a state change
-        // and a preroll, which is what makes the resume feel laggy.
-        if self.controller.is_playing() {
-            self.controller.set_muted(true);
-            self.muted.set(true);
-        }
-        self.noise.start();
         self.state.borrow_mut().scratching = true;
+        self.noise.start();
         self.show_position();
     }
 
@@ -189,7 +173,6 @@ impl Scratch {
         self.offset
             .set(self.offset.get() + delta / TAU * SECONDS_PER_TURN);
         self.show_position();
-        self.scrub_seek();
 
         let now = Instant::now();
         if let Some((then, _)) = self.last_sample.get() {
@@ -228,9 +211,9 @@ impl Scratch {
         }
     }
 
-    /// Keeps the position and the needle noise following the coasting
-    /// platter: the motor pulls it back to the nominal speed while the fling
-    /// carries it, and the hiss fades with the fling.
+    /// Keeps the position following the coasting platter: the motor pulls
+    /// it back to the nominal speed while the fling carries it, and the
+    /// needle noise fades with the fling.
     fn coast(&self, motor_turn: f64, extra_turn: f64, extra_speed: f64, finished: bool) {
         self.offset.set(
             self.offset.get()
@@ -241,13 +224,12 @@ impl Scratch {
         self.noise.set_level(extra_speed / ANGLE_PER_SEC);
         if finished {
             self.settle();
-        } else {
-            self.scrub_seek();
         }
     }
 
-    /// The platter came to rest: land on the scrubbed position and unmute.
-    /// The pipeline never stopped, so there is no resume to wait for.
+    /// The platter came to rest: land on the scrubbed position. The pipeline
+    /// never stopped, so there is no resume to wait for; the scratch noise
+    /// stops here.
     fn settle(&self) {
         let target = self.target();
         let same_track = *self.track_id.borrow()
@@ -256,26 +238,13 @@ impl Scratch {
                 .snapshot()
                 .current_item()
                 .map(|item| item.track.track_id.clone());
-        // The pipeline already sits near the platter after the last throttled
-        // seek; flushing again for a few tenths would only delay the sound.
+        // One seek lands playback where the platter came to rest; skipping it
+        // when close avoids flushing the stream for nothing.
         if same_track && (target - self.last_target.get()).abs() >= MIN_SCRUB {
             self.seek_to(target);
         }
         self.controller.set_scrub_position(None);
         self.noise.stop();
-        if self.muted.replace(false) {
-            self.controller.set_muted(false);
-        }
-    }
-
-    /// Moves the muted pipeline along with the platter, like the seek bar.
-    fn scrub_seek(&self) {
-        let now = Instant::now();
-        if now.duration_since(self.last_seek.get()) < SCRATCH_SEEK {
-            return;
-        }
-        self.last_seek.set(now);
-        self.seek_to(self.target());
     }
 
     fn seek_to(&self, target: f64) {
@@ -651,11 +620,9 @@ pub fn build(
         base: Cell::new(0.0),
         offset: Cell::new(0.0),
         track_id: RefCell::new(None),
-        last_seek: Cell::new(Instant::now()),
         last_target: Cell::new(0.0),
-        muted: Cell::new(false),
-        noise: ScratchNoise::new(),
         velocity: Cell::new(0.0),
+        noise: ScratchNoise::new(),
         last_sample: Cell::new(None),
     });
     let wake: Rc<dyn Fn()> = {

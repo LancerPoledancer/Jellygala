@@ -100,13 +100,13 @@ headerbar.jg-header {
 
 .jg-row-title {
   font-family: var(--jg-font-body);
-  font-size: 13px;
+  font-size: 18px;
   color: var(--jg-text);
 }
 
 .jg-row-sub {
   font-family: var(--jg-font-label);
-  font-size: 9px;
+  font-size: 13px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--jg-muted);
@@ -114,7 +114,7 @@ headerbar.jg-header {
 
 .jg-row-index {
   font-family: var(--jg-font-display);
-  font-size: 13px;
+  font-size: 18px;
   color: var(--jg-accent);
   opacity: 0.75;
 }
@@ -268,7 +268,7 @@ button.jg-play:hover {
 
 .jg-queue-number {
   font-family: var(--jg-font-display);
-  font-size: 13px;
+  font-size: 18px;
   color: var(--jg-accent);
   opacity: 0.7;
 }
@@ -279,14 +279,14 @@ button.jg-play:hover {
 
 .jg-queue-title {
   font-family: var(--jg-font-body);
-  font-size: 12px;
+  font-size: 17px;
   letter-spacing: 0;
   color: var(--jg-text);
 }
 
 .jg-queue-artist {
   font-family: var(--jg-font-label);
-  font-size: 8px;
+  font-size: 11px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--jg-muted);
@@ -790,7 +790,7 @@ button.jg-play {
 .jg-queue-panel {
   background-image:
     linear-gradient(to right, rgba(125, 95, 40, 0.10), transparent 12px),
-    repeating-linear-gradient(to bottom, #f6efe0, #f6efe0 31px, #eadfc6 32px);
+    repeating-linear-gradient(to bottom, #f6efe0, #f6efe0 59px, #eadfc6 60px);
   box-shadow: -24px 0 48px rgba(58, 44, 18, 0.30);
 }
 

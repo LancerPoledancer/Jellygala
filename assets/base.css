@@ -233,25 +233,25 @@ button.jg-window-control-close:active {
 .jg-row-box {
   padding: 6px 8px 6px 6px;
   /* The virtualized list sizes rows from their measure; without a floor the
-   * 42px cover can shrink below its request and rows overlap. */
-  min-height: 42px;
+   * 59px cover can shrink below its request and rows overlap. */
+  min-height: 59px;
 }
 
 .jg-row-title {
-  font-size: 13px;
+  font-size: 18px;
   color: var(--jg-text);
 }
 
 .jg-row-sub {
-  font-size: 11px;
+  font-size: 15px;
   color: var(--jg-muted);
 }
 
 .jg-row-index {
   font-family: var(--jg-font-display);
-  font-size: 12px;
+  font-size: 17px;
   color: var(--jg-muted);
-  min-width: 22px;
+  min-width: 30px;
 }
 
 /* Quick like toggle beside a row's duration: filled when liked, translucent
@@ -706,9 +706,9 @@ button.jg-speed-btn {
 
 .jg-queue-number {
   font-family: var(--jg-font-display);
-  font-size: 12px;
+  font-size: 17px;
   color: var(--jg-muted);
-  min-width: 20px;
+  min-width: 26px;
 }
 
 .jg-queue-row.jg-now-playing .jg-queue-number {
@@ -716,12 +716,12 @@ button.jg-speed-btn {
 }
 
 .jg-queue-title {
-  font-size: 13px;
+  font-size: 18px;
   color: var(--jg-text);
 }
 
 .jg-queue-artist {
-  font-size: 11px;
+  font-size: 15px;
   color: var(--jg-muted);
 }
 
